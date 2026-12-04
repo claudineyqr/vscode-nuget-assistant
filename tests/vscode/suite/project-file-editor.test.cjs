@@ -5,7 +5,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const vscode = require('vscode');
-const xml2js = require('xml2js');
+const { DOMParser } = require('@xmldom/xmldom');
 const execFileAsync = promisify(execFile);
 
 const repositoryRoot = path.resolve(__dirname, '../../..');
@@ -56,7 +56,7 @@ suite('project file editing in the VS Code extension host', () => {
       projectPath,
       packageId: 'Newtonsoft.Json',
     });
-    assert.equal((await findElements(projectPath, 'PackageReference', 'Newtonsoft.Json')).length, 0);
+    assert.equal(findElements(projectPath, 'PackageReference', 'Newtonsoft.Json').length, 0);
   });
 
   test('updates and adds packages in a batch using central package management', async () => {
@@ -73,10 +73,10 @@ suite('project file editing in the VS Code extension host', () => {
       ],
     });
 
-    await assertPackageReference(projectPath, 'Newtonsoft.Json', undefined);
-    await assertPackageReference(projectPath, 'Polly', undefined);
-    assert.equal((await findElements(centralPath, 'PackageVersion', 'Newtonsoft.Json'))[0].$.Version, '13.0.4');
-    assert.equal((await findElements(centralPath, 'PackageVersion', 'Polly'))[0].$.Version, '8.4.2');
+    assertPackageReference(projectPath, 'Newtonsoft.Json', undefined);
+    assertPackageReference(projectPath, 'Polly', undefined);
+    assert.equal(findElements(centralPath, 'PackageVersion', 'Newtonsoft.Json')[0].getAttribute('Version'), '13.0.4');
+    assert.equal(findElements(centralPath, 'PackageVersion', 'Polly')[0].getAttribute('Version'), '8.4.2');
     await runDotnet(projectFolder, 'build');
   });
 
@@ -86,22 +86,26 @@ suite('project file editing in the VS Code extension host', () => {
     return destination;
   }
 
-  async function findElements(filePath, tagName, packageId) {
+  function findElements(filePath, tagName, packageId) {
     let document;
     try {
-      document = await xml2js.parseStringPromise(fs.readFileSync(filePath, 'utf8'));
+      const parser = new DOMParser({
+        onError: (_level, message) => {
+          throw new Error(message);
+        },
+      });
+      document = parser.parseFromString(fs.readFileSync(filePath, 'utf8'), 'application/xml');
     } catch (error) {
       assert.fail(`${filePath} must contain valid XML: ${error.message}`);
     }
-    const groups = document.Project.ItemGroup ?? [];
-    return groups.flatMap((group) => group[tagName] ?? [])
-      .filter((element) => element.$?.Include?.toLowerCase() === packageId.toLowerCase());
+    return Array.from(document.getElementsByTagName(tagName))
+      .filter((element) => element.getAttribute('Include')?.toLowerCase() === packageId.toLowerCase());
   }
 
-  async function assertPackageReference(projectPath, packageId, version) {
-    const matches = await findElements(projectPath, 'PackageReference', packageId);
+  function assertPackageReference(projectPath, packageId, version) {
+    const matches = findElements(projectPath, 'PackageReference', packageId);
     assert.equal(matches.length, 1, `Expected one PackageReference for ${packageId}`);
-    assert.equal(matches[0].$.Version, version);
+    assert.equal(matches[0].getAttribute('Version') ?? undefined, version);
   }
 
   async function runDotnet(projectFolder, ...args) {

@@ -47,7 +47,7 @@ describe('PackageDetailsComponent', () => {
 
   it('exposes the selected catalog version to the template', () => {
     const component = new PackageDetailsComponent({} as PackageManagerService, 'en-US');
-    const version = { version: '1.2.3' };
+    const version = createVersion('1.2.3');
 
     component.selectedVersion.setValue(version);
 

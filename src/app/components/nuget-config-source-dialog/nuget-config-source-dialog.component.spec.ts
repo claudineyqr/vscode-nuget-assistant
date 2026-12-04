@@ -1,5 +1,5 @@
 ﻿import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { UntypedFormBuilder, UntypedFormGroup, Validators } from '@angular/forms';
+import { FormGroup, NonNullableFormBuilder, Validators } from '@angular/forms';
 import { FaIconLibrary } from '@fortawesome/angular-fontawesome';
 import { fas } from '@fortawesome/free-solid-svg-icons';
 
@@ -8,7 +8,7 @@ import { NuGetConfigSourceDialogComponent } from './nuget-config-source-dialog.c
 describe('NuGetConfigSourceDialogComponent', () => {
   let fixture: ComponentFixture<NuGetConfigSourceDialogComponent>;
   let component: NuGetConfigSourceDialogComponent;
-  let form: UntypedFormGroup;
+  let form: FormGroup;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -16,7 +16,7 @@ describe('NuGetConfigSourceDialogComponent', () => {
     }).compileComponents();
 
     TestBed.inject(FaIconLibrary).addIconPacks(fas);
-    form = TestBed.inject(UntypedFormBuilder).group({
+    form = TestBed.inject(NonNullableFormBuilder).group({
       name: ['nuget.org', Validators.required],
       url: ['https://api.nuget.org/v3/index.json', Validators.required],
       enabled: [true],

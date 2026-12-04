@@ -15,7 +15,7 @@ export interface TaskPreparation {
 }
 
 export class TaskManager {
-  private readonly currentTasks = new Array<QueuedTask>();
+  private readonly currentTasks: QueuedTask[] = [];
   private readonly taskEndListener: vscode.Disposable;
   private readonly taskProcessEndListener: vscode.Disposable;
   private currentExecution: vscode.TaskExecution | undefined;
@@ -28,7 +28,7 @@ export class TaskManager {
     private readonly tasksFinishedCallback: () => void | Promise<void>,
     private readonly taskStartFailedCallback: (error: unknown, operation: PackageOperationStatus) => void = () => undefined
   ) {
-    this.taskEndListener = vscode.tasks.onDidEndTask((taskEvent) => this.handleTaskEnded(taskEvent));
+    this.taskEndListener = vscode.tasks.onDidEndTask((taskEvent) => void this.handleTaskEnded(taskEvent));
     this.taskProcessEndListener = vscode.tasks.onDidEndTaskProcess?.((event) => {
       const activeTask = this.currentTasks[0];
       if (activeTask && (event.execution === this.currentExecution || event.execution.task === activeTask.task)) {
@@ -45,21 +45,20 @@ export class TaskManager {
       return;
     }
 
-    const shouldStartTask = this.currentTasks.length === 0 && !this.isFinishingTasks;
+    const shouldStart = this.currentTasks.length === 0 && !this.isFinishingTasks;
     const queuedTask: QueuedTask = typeof taskOrFactory === 'function'
       ? { prepare: taskOrFactory, operation }
       : { task: taskOrFactory, operation };
     this.currentTasks.push(queuedTask);
-    if (shouldStartTask) {
-      this.executeCurrentTask(queuedTask);
+    if (shouldStart) {
+      void this.executeCurrentTask(queuedTask);
     }
   }
 
   public dispose(): void {
     this.isDisposed = true;
     if (this.currentTasks.length === 0) {
-      this.taskEndListener.dispose();
-      this.taskProcessEndListener.dispose();
+      this.disposeListeners();
     }
   }
 
@@ -79,7 +78,7 @@ export class TaskManager {
     this.currentExecution?.terminate();
   }
 
-  private handleTaskEnded(taskEvent: vscode.TaskEndEvent): void {
+  private async handleTaskEnded(taskEvent: vscode.TaskEndEvent): Promise<void> {
     const activeTask = this.currentTasks[0];
     if (!activeTask) {
       return;
@@ -91,94 +90,96 @@ export class TaskManager {
     }
 
     this.currentExecution = undefined;
-    void Promise.resolve(activeTask.onProcessEnd?.(activeTask.processExitCode)).catch(() => undefined).then((retry) => {
-      if (this.currentTasks[0] !== activeTask) {
-        return;
-      }
-      if (retry) {
-        activeTask.task = retry.task;
-        activeTask.onProcessEnd = retry.onProcessEnd;
-        activeTask.processExitCode = undefined;
-        this.executeCurrentTask(activeTask);
-        return;
-      }
-      this.currentTasks.shift();
-      if (this.currentTasks.length > 0) {
-        this.executeCurrentTask(this.currentTasks[0]);
-      } else {
-        this.finishTasks();
-      }
-    });
+    const retry = await this.invokeProcessEnd(activeTask, activeTask.processExitCode);
+    if (this.currentTasks[0] !== activeTask) {
+      return;
+    }
+    if (retry) {
+      activeTask.task = retry.task;
+      activeTask.onProcessEnd = retry.onProcessEnd;
+      activeTask.processExitCode = undefined;
+      void this.executeCurrentTask(activeTask);
+      return;
+    }
+    this.advanceQueue();
   }
 
-  private executeCurrentTask(queuedTask: QueuedTask): void {
+  private async executeCurrentTask(queuedTask: QueuedTask): Promise<void> {
     if (!this.isDisposed) {
       this.operationChangedCallback(queuedTask.operation);
     }
 
-    const preparation = queuedTask.prepare
-      ? Promise.resolve().then(queuedTask.prepare).then((prepared) => {
+    try {
+      if (queuedTask.prepare) {
+        const prepared = await queuedTask.prepare();
         queuedTask.task = prepared.task;
         queuedTask.onProcessEnd = prepared.onProcessEnd;
         queuedTask.prepare = undefined;
-      })
-      : Promise.resolve();
-    void preparation.then(() => vscode.tasks.executeTask(queuedTask.task!)).then(
-      (execution) => {
-        if (this.currentTasks[0] === queuedTask) {
-          this.currentExecution = execution;
-          if (this.cancellationRequested) {
-            execution.terminate();
-          }
-        }
-      },
-      (error: unknown) => {
-        if (this.currentTasks[0] !== queuedTask) {
-          return;
-        }
-
-        void Promise.resolve(queuedTask.onProcessEnd?.(undefined)).catch(() => undefined).then(() => {
-          if (this.currentTasks[0] !== queuedTask) {
-            return;
-          }
-          this.taskStartFailedCallback(error, queuedTask.operation);
-          this.currentTasks.shift();
-          this.currentExecution = undefined;
-          if (this.currentTasks.length > 0) {
-            this.executeCurrentTask(this.currentTasks[0]);
-          } else {
-            this.finishTasks();
-          }
-        });
       }
-    );
+      const execution = await vscode.tasks.executeTask(queuedTask.task!);
+      if (this.currentTasks[0] === queuedTask) {
+        this.currentExecution = execution;
+        if (this.cancellationRequested) {
+          execution.terminate();
+        }
+      }
+    } catch (error) {
+      if (this.currentTasks[0] !== queuedTask) {
+        return;
+      }
+      await this.invokeProcessEnd(queuedTask, undefined);
+      if (this.currentTasks[0] !== queuedTask) {
+        return;
+      }
+      this.taskStartFailedCallback(error, queuedTask.operation);
+      this.currentExecution = undefined;
+      this.advanceQueue();
+    }
   }
 
-  private finishTasks(): void {
+  private advanceQueue(): void {
+    this.currentTasks.shift();
+    if (this.currentTasks.length > 0) {
+      void this.executeCurrentTask(this.currentTasks[0]);
+    } else {
+      void this.finishTasks();
+    }
+  }
+
+  private async finishTasks(): Promise<void> {
     if (this.isDisposed) {
       this.cancellationRequested = false;
-      this.taskEndListener.dispose();
-      this.taskProcessEndListener.dispose();
+      this.disposeListeners();
       return;
     }
 
     this.isFinishingTasks = true;
     this.cancellationRequested = false;
-    let completion: void | Promise<void>;
     try {
-      completion = this.tasksFinishedCallback();
+      await this.tasksFinishedCallback();
     } catch {
-      completion = undefined;
+      // Errors are handled by the caller's callback.
+    } finally {
+      this.isFinishingTasks = false;
     }
 
-    void Promise.resolve(completion).catch(() => undefined).then(() => {
-      this.isFinishingTasks = false;
-      if (this.currentTasks.length > 0) {
-        this.executeCurrentTask(this.currentTasks[0]);
-      } else if (this.isDisposed) {
-        this.taskEndListener.dispose();
-        this.taskProcessEndListener.dispose();
-      }
-    });
+    if (this.currentTasks.length > 0) {
+      void this.executeCurrentTask(this.currentTasks[0]);
+    } else if (this.isDisposed) {
+      this.disposeListeners();
+    }
+  }
+
+  private async invokeProcessEnd(queuedTask: QueuedTask, exitCode: number | undefined): Promise<TaskPreparation | void> {
+    try {
+      return await queuedTask.onProcessEnd?.(exitCode);
+    } catch {
+      return undefined;
+    }
+  }
+
+  private disposeListeners(): void {
+    this.taskEndListener.dispose();
+    this.taskProcessEndListener.dispose();
   }
 }

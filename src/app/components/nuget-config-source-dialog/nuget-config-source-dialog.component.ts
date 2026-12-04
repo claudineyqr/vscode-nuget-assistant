@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
-import { ReactiveFormsModule, UntypedFormGroup } from '@angular/forms';
+import { FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 
 @Component({
@@ -11,7 +11,7 @@ import { FaIconComponent } from '@fortawesome/angular-fontawesome';
   imports: [ReactiveFormsModule, FaIconComponent],
 })
 export class NuGetConfigSourceDialogComponent {
-  @Input({ required: true }) public form!: UntypedFormGroup;
+  @Input({ required: true }) public form!: FormGroup;
   @Input() public isAdd = false;
   @Input() public hasPassword = false;
 

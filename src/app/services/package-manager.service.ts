@@ -1,99 +1,80 @@
 import { Injectable } from '@angular/core';
 import { BehaviorSubject, catchError, forkJoin, map, Observable, of, Subject, Subscription, switchMap } from 'rxjs';
-
-import { Category } from '../models/category';
-import { PackageRowModel } from '../models/package-row-model';
-import { CatalogEntry } from '../models/package-meta';
+import { PackageOperationStatus } from '../../shared/models/extension-message';
 import { PackageSource } from '../../shared/models/package-source';
 import { InstalledPackage, Project, ProjectSet } from '../../shared/models/project';
-import { PackageOperationStatus } from '../../shared/models/extension-message';
 import {
   InstallMessage,
   InstallPackagesMessage,
   OpenNuGetConfigPageMessage,
   UninstallMessage,
 } from '../../shared/models/ui-message';
+import { Category } from '../models/category';
+import { ALL_PACKAGE_SOURCES, NUGET_ORG } from '../models/constants';
+import { createCatalogEntry } from '../models/package-meta';
+import { PackageRowModel } from '../models/package-row-model';
 import { NuGetApiService } from './nuget-api.service';
 import { VscodeService } from './vscode.service';
-import { ALL_PACKAGE_SOURCES, NUGET_ORG } from '../models/constants';
+
+interface InstalledEntry {
+  installedPackage: InstalledPackage;
+  projectPaths: string[];
+}
 
 @Injectable({
   providedIn: 'root',
 })
 export class PackageManagerService {
   private readonly _packageSearchRequested = new Subject<string>();
-  public get packageSearchRequested(): Observable<string> {
-    return this._packageSearchRequested.asObservable();
-  }
+  public readonly packageSearchRequested = this._packageSearchRequested.asObservable();
 
   private readonly _currentSources = new BehaviorSubject<PackageSource[]>([]);
-  private _preferredSourceUrl: string | undefined;
-  public get currentSources(): Observable<PackageSource[]> {
-    return this._currentSources.asObservable();
-  }
+  public readonly currentSources = this._currentSources.asObservable();
 
   private readonly _currentCategory = new BehaviorSubject<Category>(Category.Browse);
-  public get currentCategory(): Observable<Category> {
-    return this._currentCategory.asObservable();
-  }
+  public readonly currentCategory = this._currentCategory.asObservable();
 
   private readonly _currentProject = new BehaviorSubject<Project | null>(null);
-  public get currentProject(): Observable<Project | null> {
-    return this._currentProject.asObservable();
-  }
+  public readonly currentProject = this._currentProject.asObservable();
 
   private readonly _currentProjects = new BehaviorSubject<Project[]>([]);
-  public get currentProjects(): Observable<Project[]> {
-    return this._currentProjects.asObservable();
-  }
+  public readonly currentProjects = this._currentProjects.asObservable();
 
   private readonly _isSolutionMode = new BehaviorSubject<boolean>(false);
-  public get isSolutionMode(): Observable<boolean> {
-    return this._isSolutionMode.asObservable();
-  }
+  public readonly isSolutionMode = this._isSolutionMode.asObservable();
 
   private readonly _selectedProjectPaths = new BehaviorSubject<string[]>([]);
-  public get selectedProjectPaths(): Observable<string[]> {
-    return this._selectedProjectPaths.asObservable();
-  }
+  public readonly selectedProjectPaths = this._selectedProjectPaths.asObservable();
 
   private readonly _currentPackages = new BehaviorSubject<PackageRowModel[] | null>(null);
-  public get currentPackages(): Observable<PackageRowModel[] | null> {
-    return this._currentPackages.asObservable();
-  }
+  public readonly currentPackages = this._currentPackages.asObservable();
 
   private readonly _currentSelectedPackage = new BehaviorSubject<PackageRowModel | null>(null);
-  public get currentSelectedPackage(): Observable<PackageRowModel | null> {
-    return this._currentSelectedPackage.asObservable();
-  }
+  public readonly currentSelectedPackage = this._currentSelectedPackage.asObservable();
 
   private readonly _currentSelectedPackageId = new BehaviorSubject<string | null>(null);
-  public get currentSelectedPackageId(): Observable<string | null> {
-    return this._currentSelectedPackageId.asObservable();
-  }
+  public readonly currentSelectedPackageId = this._currentSelectedPackageId.asObservable();
 
   private readonly _currentSelectedPackageSourceUrl = new BehaviorSubject<string | null>(null);
-  public get currentSelectedPackageSourceUrl(): Observable<string | null> {
-    return this._currentSelectedPackageSourceUrl.asObservable();
-  }
+  public readonly currentSelectedPackageSourceUrl = this._currentSelectedPackageSourceUrl.asObservable();
 
   private readonly _currentPackageOperation = new BehaviorSubject<PackageOperationStatus | null>(null);
-  public get currentPackageOperation(): Observable<PackageOperationStatus | null> {
-    return this._currentPackageOperation.asObservable();
-  }
+  public readonly currentPackageOperation = this._currentPackageOperation.asObservable();
 
+  private _preferredSourceUrl: string | undefined;
   private showOnlyVulnerable = false;
-
   private _currentSource: PackageSource | undefined;
   private _currentQuery = '';
   private _currentPrerelease = false;
   private activeSearchSubscription: Subscription | undefined;
   private activeSelectedPackageSubscription: Subscription | undefined;
 
+  public get preferredSourceUrl(): string | undefined {
+    return this._preferredSourceUrl;
+  }
+
   constructor(private readonly nugetService: NuGetApiService, private readonly vscodeService: VscodeService) {
-    vscodeService.postMessage({
-      command: 'load-project',
-    });
+    vscodeService.postMessage({ command: 'load-project' });
   }
 
   public requestPackageSearch(packageId: string): void {
@@ -116,14 +97,62 @@ export class PackageManagerService {
 
     const currentCategory = this._currentCategory.value;
     const isAllSources = source === ALL_PACKAGE_SOURCES;
-    const sources = this._currentSources.value.length > 0 ? this._currentSources.value : [source === ALL_PACKAGE_SOURCES ? NUGET_ORG : source];
+    const sources = this._currentSources.value.length > 0 ? this._currentSources.value : [isAllSources ? NUGET_ORG : source];
 
     if (currentCategory === Category.Browse) {
-      this.searchBrowsePackages(query, prerelease, source, sources, isAllSources);
+      const search$ = isAllSources
+        ? this.nugetService.searchAll(query, prerelease, sources)
+        : this.nugetService.search(query, prerelease, source);
+      this.runSearch(
+        search$.pipe(
+          map((rows) => {
+            this.setInstalledInformation(rows);
+            return rows;
+          }),
+          switchMap((rows) => this.loadInstalledVersionMetadata(rows, sources))
+        ),
+        (rows) => this._currentPackages.next(rows),
+        () => this._currentPackages.next([])
+      );
       return;
     }
 
-    this.searchInstalledPackages(currentCategory, query, prerelease, source, sources, isAllSources);
+    const installedIndex = this.buildInstalledIndex();
+    const installedPackageIds = Array.from(installedIndex.values()).map((entry) => entry.installedPackage.id);
+    if (!installedPackageIds.length) {
+      this._currentPackages.next([]);
+      return;
+    }
+
+    const requiredVersions = Object.fromEntries(
+      Array.from(installedIndex.entries()).map(([id, entry]) => [id, entry.installedPackage.version])
+    );
+
+    if (currentCategory === Category.Installed) {
+      const sourceSearches = sources.map((packageSource) =>
+        this.nugetService.searchByPackageIds(installedPackageIds, query, prerelease, packageSource, requiredVersions).pipe(
+          catchError(() => of([] as PackageRowModel[]))
+        )
+      );
+      this.runSearch(
+        forkJoin(sourceSearches),
+        (sourceResults) => this._currentPackages.next(this.filterResultsToMatchCategory(this.mergeInstalledPackageRows(sourceResults, query))),
+        () => this._currentPackages.next(this.filterResultsToMatchCategory(this.createLocalInstalledPackageRows(query)))
+      );
+      return;
+    }
+
+    const otherSearch$ = isAllSources
+      ? this.nugetService.searchByPackageIdsAll(installedPackageIds, query, prerelease, sources, requiredVersions)
+      : this.nugetService.searchByPackageIds(installedPackageIds, query, prerelease, source, requiredVersions);
+    this.runSearch(
+      otherSearch$,
+      (rows) => {
+        this.setInstalledInformation(rows);
+        this._currentPackages.next(this.filterResultsToMatchCategory(rows));
+      },
+      () => this._currentPackages.next([])
+    );
   }
 
   public refreshCurrentPackages(preserveCurrentPackages = false): void {
@@ -132,7 +161,7 @@ export class PackageManagerService {
     }
   }
 
-  public changeCurrentProject(project: Project) {
+  public changeCurrentProject(project: Project): void {
     this._isSolutionMode.next(false);
     this._currentProject.next(project);
     this._currentProjects.next([project]);
@@ -146,23 +175,13 @@ export class PackageManagerService {
 
   public changeCurrentProjectSet(projectSet: ProjectSet): void {
     this._isSolutionMode.next(true);
-    const availableProjectPaths = new Set(projectSet.projects.map((project) => project.fsPath));
-    const selectedProjectPaths = this._selectedProjectPaths.value.filter((projectPath) => availableProjectPaths.has(projectPath));
+    const availablePaths = new Set(projectSet.projects.map((project) => project.fsPath));
+    const selectedPaths = this._selectedProjectPaths.value.filter((projectPath) => availablePaths.has(projectPath));
+    const uniquePackages = Array.from(buildInstalledIndexFromProjects(projectSet.projects).values()).map((entry) => entry.installedPackage);
 
     this._currentProjects.next(projectSet.projects);
-    this._currentProject.next({
-      name: projectSet.name,
-      fsPath: projectSet.fsPath,
-      packages: projectSet.projects.reduce((packages, project) => {
-        project.packages.forEach((installedPackage) => {
-          if (!packages.some((packageItem) => packageItem.id === installedPackage.id)) {
-            packages.push(installedPackage);
-          }
-        });
-        return packages;
-      }, [] as InstalledPackage[]),
-    });
-    this._selectedProjectPaths.next(selectedProjectPaths);
+    this._currentProject.next({ name: projectSet.name, fsPath: projectSet.fsPath, packages: uniquePackages });
+    this._selectedProjectPaths.next(selectedPaths);
 
     const currentPackages = this._currentPackages.value;
     if (currentPackages) {
@@ -171,21 +190,16 @@ export class PackageManagerService {
   }
 
   public prepareProjectSelection(packageToChange: PackageRowModel | null): void {
-    if (!packageToChange) {
-      this._selectedProjectPaths.next(this._currentProjects.value.map((project) => project.fsPath));
-      return;
-    }
-
-    const projectPaths = packageToChange.isInstalled ? packageToChange.installedProjectPaths ?? [] : [];
+    const projectPaths = !packageToChange
+      ? this._currentProjects.value.map((project) => project.fsPath)
+      : packageToChange.isInstalled
+        ? (packageToChange.installedProjectPaths ?? [])
+        : [];
     this._selectedProjectPaths.next(projectPaths);
   }
 
   public setSelectedProjectPaths(projectPaths: string[]): void {
     this._selectedProjectPaths.next(projectPaths);
-  }
-
-  public get preferredSourceUrl(): string | undefined {
-    return this._preferredSourceUrl;
   }
 
   public changeCurrentSources(sources: PackageSource[], selectedSourceUrl?: string): void {
@@ -202,41 +216,39 @@ export class PackageManagerService {
 
     if (selectedPackage == null || selectedPackage.versions !== undefined) {
       this._currentSelectedPackage.next(selectedPackage);
-    } else if (this._currentSource) {
-      const source =
-        this._currentSource === ALL_PACKAGE_SOURCES
-          ? this._currentSources.value.find((currentSource) => currentSource.url === selectedPackage.sourceUrl)
-          : this._currentSource;
-      if (!source) {
-        return;
-      }
-      const requiredVersions = selectedPackage.isInstalled ? { [selectedPackage.id.toLowerCase()]: selectedPackage.installedVersion } : {};
-      const detailsRequest = Object.keys(requiredVersions).length
-        ? this.nugetService.searchByPackageIds([selectedPackage.id], '', this._currentPrerelease, source, requiredVersions)
-        : this.nugetService.searchByPackageIds([selectedPackage.id], '', this._currentPrerelease, source);
-      this.activeSelectedPackageSubscription = detailsRequest.subscribe({
-        next: (results) => {
-          if (
-            this._currentSelectedPackageId.value !== selectedPackage.id ||
-            this._currentSelectedPackageSourceUrl.value !== selectedPackage.sourceUrl
-          ) {
-            return;
-          }
-
-          selectedPackage.versions = results[0]?.versions ?? [];
-          this._currentSelectedPackage.next(selectedPackage);
-        },
-        error: () => {
-          if (
-            this._currentSelectedPackageId.value === selectedPackage.id &&
-            this._currentSelectedPackageSourceUrl.value === selectedPackage.sourceUrl
-          ) {
-            this._currentSelectedPackageId.next(null);
-            this._currentSelectedPackageSourceUrl.next(null);
-          }
-        },
-      });
+      return;
     }
+    if (!this._currentSource) {
+      return;
+    }
+
+    const source = this._currentSource === ALL_PACKAGE_SOURCES
+      ? this._currentSources.value.find((candidate) => candidate.url === selectedPackage.sourceUrl)
+      : this._currentSource;
+    if (!source) {
+      return;
+    }
+
+    const requiredVersions = selectedPackage.isInstalled ? { [selectedPackage.id.toLowerCase()]: selectedPackage.installedVersion } : undefined;
+    const detailsRequest = requiredVersions
+      ? this.nugetService.searchByPackageIds([selectedPackage.id], '', this._currentPrerelease, source, requiredVersions)
+      : this.nugetService.searchByPackageIds([selectedPackage.id], '', this._currentPrerelease, source);
+
+    this.activeSelectedPackageSubscription = detailsRequest.subscribe({
+      next: (results) => {
+        if (!this.isStillSelected(selectedPackage)) {
+          return;
+        }
+        selectedPackage.versions = results[0]?.versions ?? [];
+        this._currentSelectedPackage.next(selectedPackage);
+      },
+      error: () => {
+        if (this.isStillSelected(selectedPackage)) {
+          this._currentSelectedPackageId.next(null);
+          this._currentSelectedPackageSourceUrl.next(null);
+        }
+      },
+    });
   }
 
   public cancelOngoingRequests(): void {
@@ -254,48 +266,33 @@ export class PackageManagerService {
     this.showOnlyVulnerable = showOnlyVulnerable;
   }
 
-  public installPackage(packageToInstall: PackageRowModel | null, version?: string, operation?: 'install' | 'update') {
+  public installPackage(packageToInstall: PackageRowModel | null, version?: string, operation?: 'install' | 'update'): void {
     if (packageToInstall === null) {
       return;
     }
-
-    const installMessage = this.mapPackageToInstallMessage(packageToInstall, version, undefined, operation);
-
-    this.vscodeService.postMessage(installMessage);
+    this.vscodeService.postMessage(this.mapPackageToInstallMessage(packageToInstall, version, undefined, operation));
   }
 
-  public installPackages(packagesToInstall: PackageRowModel[]) {
+  public installPackages(packagesToInstall: PackageRowModel[]): void {
     if (packagesToInstall.length <= 0) {
       return;
     }
-
-    const installMessages = packagesToInstall.map((packageToInstall) =>
-      this.mapPackageToInstallMessage(
-        packageToInstall,
-        undefined,
-        packageToInstall.installedProjectPaths ?? [],
-        packageToInstall.isOutdated ? 'update' : 'install'
-      )
+    const packages = packagesToInstall.map((item) =>
+      this.mapPackageToInstallMessage(item, undefined, item.installedProjectPaths ?? [], item.isOutdated ? 'update' : 'install')
     );
-
-    this.vscodeService.postMessage({
-      command: 'add-packages',
-      packages: installMessages,
-    } as InstallPackagesMessage);
+    this.vscodeService.postMessage({ command: 'add-packages', packages } as InstallPackagesMessage);
   }
 
-  public uninstallPackage(packageToUninstall: PackageRowModel | null) {
+  public uninstallPackage(packageToUninstall: PackageRowModel | null): void {
     if (packageToUninstall === null) {
       return;
     }
-
     this.prepareProjectSelection(packageToUninstall);
-    const projectPaths = this._selectedProjectPaths.value;
     this.vscodeService.postMessage({
       command: 'remove-package',
       projectName: this._currentProject.value?.fsPath,
       packageId: packageToUninstall.id,
-      projectPaths: this.getProjectPathsForMessage(projectPaths),
+      projectPaths: this.getProjectPathsForMessage(this._selectedProjectPaths.value),
     } as UninstallMessage);
   }
 
@@ -308,8 +305,18 @@ export class PackageManagerService {
   }
 
   public openNuGetConfig(): void {
-    const message: OpenNuGetConfigPageMessage = { command: 'open-nuget-config-page' };
-    this.vscodeService.postMessage(message);
+    this.vscodeService.postMessage({ command: 'open-nuget-config-page' } as OpenNuGetConfigPageMessage);
+  }
+
+  private runSearch<T>(source$: Observable<T>, onNext: (value: T) => void, onError: () => void): void {
+    this.activeSearchSubscription = source$.subscribe({ next: onNext, error: onError });
+  }
+
+  private isStillSelected(candidate: PackageRowModel): boolean {
+    return (
+      this._currentSelectedPackageId.value === candidate.id &&
+      this._currentSelectedPackageSourceUrl.value === candidate.sourceUrl
+    );
   }
 
   private mapPackageToInstallMessage(
@@ -322,172 +329,65 @@ export class PackageManagerService {
     if (!currentProject) {
       throw new Error('Current project cannot be undefined');
     }
-
-    const versionToInstall = version ?? packageToInstall.version;
-
     return {
       command: 'add-package',
       projectName: currentProject.fsPath,
       packageId: packageToInstall.id,
-      packageVersion: versionToInstall,
+      packageVersion: version ?? packageToInstall.version,
       packageSourceUrl: packageToInstall.sourceUrl,
       projectPaths: projectPaths ?? this.getProjectPathsForMessage(this._selectedProjectPaths.value),
       operation: operation ?? (packageToInstall.isOutdated ? 'update' : 'install'),
     };
   }
 
-  private searchBrowsePackages(
-    query: string,
-    prerelease: boolean,
-    source: PackageSource,
-    sources: PackageSource[],
-    isAllSources: boolean
-  ): void {
-    const search = isAllSources
-      ? this.nugetService.searchAll(query, prerelease, sources)
-      : this.nugetService.search(query, prerelease, source);
-    this.activeSearchSubscription = search.pipe(
-      map((packageRowModels) => {
-        this.setInstalledInformation(packageRowModels);
-        return packageRowModels;
-      }),
-      switchMap((packageRowModels) => this.loadInstalledVersionMetadata(packageRowModels, sources))
-    ).subscribe({
-      next: (packageRowModels) => this._currentPackages.next(packageRowModels),
-      error: () => this._currentPackages.next([]),
-    });
-  }
-
-  private searchInstalledPackages(
-    currentCategory: Category,
-    query: string,
-    prerelease: boolean,
-    source: PackageSource,
-    sources: PackageSource[],
-    isAllSources: boolean
-  ): void {
-    const installedPackageIds = this.getCurrentInstalledPackageIds();
-    if (!installedPackageIds.length) {
-      this._currentPackages.next([]);
-      return;
-    }
-
-    const requiredVersions = this.getInstalledVersionsById();
-    if (currentCategory === Category.Installed) {
-      this.searchInstalledCategory(installedPackageIds, query, prerelease, sources, requiredVersions);
-      return;
-    }
-
-    this.searchOtherInstalledCategory(installedPackageIds, query, prerelease, source, sources, isAllSources, requiredVersions);
-  }
-
-  private searchInstalledCategory(
-    installedPackageIds: string[],
-    query: string,
-    prerelease: boolean,
-    sources: PackageSource[],
-    requiredVersions: Record<string, string>
-  ): void {
-    const sourceSearches = sources.map((packageSource) =>
-      this.nugetService.searchByPackageIds(installedPackageIds, query, prerelease, packageSource, requiredVersions).pipe(
-        catchError(() => of([] as PackageRowModel[]))
-      )
-    );
-    this.activeSearchSubscription = forkJoin(sourceSearches).subscribe({
-      next: (sourceResults) => {
-        const packageRowModels = this.mergeInstalledPackageRows(sourceResults, query);
-        this._currentPackages.next(this.filterResultsToMatchCategory(packageRowModels));
-      },
-      error: () => {
-        this._currentPackages.next(this.filterResultsToMatchCategory(this.createLocalInstalledPackageRows(query)));
-      },
-    });
-  }
-
-  private searchOtherInstalledCategory(
-    installedPackageIds: string[],
-    query: string,
-    prerelease: boolean,
-    source: PackageSource,
-    sources: PackageSource[],
-    isAllSources: boolean,
-    requiredVersions: Record<string, string>
-  ): void {
-    const search = isAllSources
-      ? this.nugetService.searchByPackageIdsAll(installedPackageIds, query, prerelease, sources, requiredVersions)
-      : this.nugetService.searchByPackageIds(installedPackageIds, query, prerelease, source, requiredVersions);
-    this.activeSearchSubscription = search.subscribe({
-      next: (packageRowModels: PackageRowModel[]) => {
-        this.setInstalledInformation(packageRowModels);
-        this._currentPackages.next(this.filterResultsToMatchCategory(packageRowModels));
-      },
-      error: () => this._currentPackages.next([]),
-    });
-  }
-
   private setInstalledInformation(packageRowModels: PackageRowModel[]): void {
-    const currentProjects = this._currentProjects.value;
-
-    if (currentProjects.length) {
-      packageRowModels.forEach((packageRowModel: PackageRowModel) => {
-        const installedProjects = currentProjects.filter((project) =>
-          project.packages.some((installedPackage: InstalledPackage) => installedPackage.id.toLowerCase() === packageRowModel.id.toLowerCase())
-        );
-        const installedPackage = installedProjects[0]?.packages.find((candidate) => candidate.id.toLowerCase() === packageRowModel.id.toLowerCase());
-
-        packageRowModel.isInstalled = installedPackage !== undefined;
-        packageRowModel.installedVersion = installedPackage ? installedPackage.version : '';
-        packageRowModel.installedVersionMetadata = packageRowModel.versions?.find((version) => version.version === packageRowModel.installedVersion);
-        packageRowModel.installedProjectPaths = installedProjects.map((project) => project.fsPath);
-        packageRowModel.isOutdated = packageRowModel.isInstalled && packageRowModel.installedVersion !== packageRowModel.version;
-      });
+    if (!this._currentProjects.value.length) {
+      return;
+    }
+    const installedIndex = this.buildInstalledIndex();
+    for (const row of packageRowModels) {
+      const entry = installedIndex.get(row.id.toLowerCase());
+      row.isInstalled = entry !== undefined;
+      row.installedVersion = entry ? entry.installedPackage.version : '';
+      row.installedVersionMetadata = row.versions?.find((version) => version.version === row.installedVersion);
+      row.installedProjectPaths = entry ? [...entry.projectPaths] : [];
+      row.isOutdated = row.isInstalled && row.installedVersion !== row.version;
     }
   }
 
   private loadInstalledVersionMetadata(packageRowModels: PackageRowModel[], sources: PackageSource[]): Observable<PackageRowModel[]> {
-    const installedRows = packageRowModels.filter((packageRow) => packageRow.isInstalled);
+    const installedRows = packageRowModels.filter((row) => row.isInstalled);
     if (!installedRows.length) {
       return of(packageRowModels);
     }
 
     const rowsBySource = new Map<string, PackageRowModel[]>();
-    installedRows.forEach((packageRow) => {
-      const rows = rowsBySource.get(packageRow.sourceUrl) ?? [];
-      rows.push(packageRow);
-      rowsBySource.set(packageRow.sourceUrl, rows);
-    });
+    for (const row of installedRows) {
+      const group = rowsBySource.get(row.sourceUrl) ?? [];
+      group.push(row);
+      rowsBySource.set(row.sourceUrl, group);
+    }
+
     const lookups = Array.from(rowsBySource.entries()).map(([sourceUrl, rows]) => {
       const source = sources.find((candidate) => candidate.url === sourceUrl);
       if (!source) {
         return of([] as PackageRowModel[]);
       }
       const requiredVersions = Object.fromEntries(rows.map((row) => [row.id.toLowerCase(), row.installedVersion]));
-      return this.nugetService.searchByPackageIds(rows.map((row) => row.id), '', this._currentPrerelease, source, requiredVersions).pipe(
-        catchError(() => of([] as PackageRowModel[]))
-      );
+      return this.nugetService
+        .searchByPackageIds(rows.map((row) => row.id), '', this._currentPrerelease, source, requiredVersions)
+        .pipe(catchError(() => of([] as PackageRowModel[])));
     });
 
     return forkJoin(lookups).pipe(
       map((results) => {
-        const metadataById = new Map<string, PackageRowModel>();
-        results.flat().forEach((result) => metadataById.set(result.id.toLowerCase(), result));
-        installedRows.forEach((row) => {
-          const metadata = metadataById.get(row.id.toLowerCase());
-          row.installedVersionMetadata = metadata?.versions?.find((version) => version.version === row.installedVersion);
-        });
+        const metadataById = new Map(results.flat().map((result) => [result.id.toLowerCase(), result]));
+        for (const row of installedRows) {
+          row.installedVersionMetadata = metadataById.get(row.id.toLowerCase())?.versions?.find((v) => v.version === row.installedVersion);
+        }
         return packageRowModels;
       })
     );
-  }
-
-  private getInstalledVersionsById(): Record<string, string> {
-    const installedVersions: Record<string, string> = {};
-    this._currentProjects.value.forEach((project) => {
-      project.packages.forEach((installedPackage) => {
-        installedVersions[installedPackage.id.toLowerCase()] ??= installedPackage.version;
-      });
-    });
-    return installedVersions;
   }
 
   private mergeInstalledPackageRows(sourceResults: PackageRowModel[][], query: string): PackageRowModel[] {
@@ -502,54 +402,24 @@ export class PackageManagerService {
 
     this.setInstalledInformation(packageRows);
     return packageRows
-      .filter((row) => row.sourceUrl !== '' || this.matchesLocalInstalledPackageQuery(row.id, query))
+      .filter((row) => row.sourceUrl !== '' || matchesLocalPackageQuery(row.id, query))
       .sort((left, right) => left.id.localeCompare(right.id));
   }
 
   private createLocalInstalledPackageRows(query: string): PackageRowModel[] {
-    const installedById = new Map<string, { installedPackage: InstalledPackage; projectPaths: string[] }>();
-    this._currentProjects.value.forEach((project) => {
-      project.packages.forEach((installedPackage) => {
-        const packageId = installedPackage.id.toLowerCase();
-        const existing = installedById.get(packageId);
-        if (existing) {
-          if (!existing.projectPaths.includes(project.fsPath)) {
-            existing.projectPaths.push(project.fsPath);
-          }
-        } else {
-          installedById.set(packageId, { installedPackage, projectPaths: [project.fsPath] });
-        }
-      });
-    });
-
-    return Array.from(installedById.values())
+    return Array.from(this.buildInstalledIndex().values())
       .map(({ installedPackage, projectPaths }) => {
-        const installedVersion = installedPackage.version;
-        const installedVersionMetadata: CatalogEntry = {
-          '@id': '',
-          id: installedPackage.id,
-          version: installedVersion,
-          description: '',
-          authors: '',
-          iconUrl: '',
-          licenseUrl: '',
-          projectUrl: '',
-          tags: '',
-          dependencyGroups: undefined,
-          published: '',
-          listed: true,
-          vulnerabilities: undefined,
-        };
+        const installedVersionMetadata = createCatalogEntry({ id: installedPackage.id, version: installedPackage.version });
         return {
           id: installedPackage.id,
-          version: installedVersion,
+          version: installedPackage.version,
           description: '',
           authors: '',
           iconUrl: '',
           verified: false,
           deprecation: undefined,
           vulnerabilities: undefined,
-          installedVersion,
+          installedVersion: installedPackage.version,
           installedVersionMetadata,
           installedProjectPaths: projectPaths,
           isInstalled: true,
@@ -558,37 +428,52 @@ export class PackageManagerService {
           versions: [installedVersionMetadata],
         };
       })
-      .filter((row) => this.matchesLocalInstalledPackageQuery(row.id, query))
+      .filter((row) => matchesLocalPackageQuery(row.id, query))
       .sort((left, right) => left.id.localeCompare(right.id));
-  }
-
-  private matchesLocalInstalledPackageQuery(packageId: string, query: string): boolean {
-    const normalizedQuery = query.trim().toLowerCase().replace(/^packageid:\s*/, '').trim();
-    return !normalizedQuery || packageId.toLowerCase().includes(normalizedQuery);
   }
 
   private filterResultsToMatchCategory(packageRowModels: PackageRowModel[]): PackageRowModel[] {
     const currentCategory = this._currentCategory.value;
-
     if (currentCategory === Category.Updates) {
-      return packageRowModels.filter((packageRowModel: PackageRowModel) => packageRowModel.isOutdated);
+      return packageRowModels.filter((row) => row.isOutdated);
     }
-
     if (currentCategory === Category.Installed && this.showOnlyVulnerable) {
-      return packageRowModels.filter((packageRowModel: PackageRowModel) => {
-        const installedVersion = packageRowModel.versions?.find((version) => version.version === packageRowModel.installedVersion);
+      return packageRowModels.filter((row) => {
+        const installedVersion = row.versions?.find((version) => version.version === row.installedVersion);
         return (installedVersion?.vulnerabilities?.length ?? 0) > 0;
       });
     }
-
     return packageRowModels;
   }
 
-  private getCurrentInstalledPackageIds(): string[] {
-    return Array.from(new Set(this._currentProjects.value.flatMap((project) => project.packages.map((installedPackage) => installedPackage.id))));
+  private buildInstalledIndex(): Map<string, InstalledEntry> {
+    return buildInstalledIndexFromProjects(this._currentProjects.value);
   }
 
   private getProjectPathsForMessage(projectPaths: string[]): string[] | undefined {
     return this._currentProjects.value.length > 1 ? projectPaths : undefined;
   }
+}
+
+function buildInstalledIndexFromProjects(projects: Project[]): Map<string, InstalledEntry> {
+  const index = new Map<string, InstalledEntry>();
+  for (const project of projects) {
+    for (const installedPackage of project.packages) {
+      const key = installedPackage.id.toLowerCase();
+      const existing = index.get(key);
+      if (existing) {
+        if (!existing.projectPaths.includes(project.fsPath)) {
+          existing.projectPaths.push(project.fsPath);
+        }
+      } else {
+        index.set(key, { installedPackage, projectPaths: [project.fsPath] });
+      }
+    }
+  }
+  return index;
+}
+
+function matchesLocalPackageQuery(packageId: string, query: string): boolean {
+  const normalizedQuery = query.trim().toLowerCase().replace(/^packageid:\s*/, '').trim();
+  return !normalizedQuery || packageId.toLowerCase().includes(normalizedQuery);
 }

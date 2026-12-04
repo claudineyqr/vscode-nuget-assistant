@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, Inject, LOCALE_ID, OnInit } from '@angular/core';
-import { UntypedFormControl, ReactiveFormsModule } from '@angular/forms';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { PackageRowModel } from '../../models/package-row-model';
 import { CatalogEntry } from '../../models/package-meta';
 import { PackageManagerService } from '../../services/package-manager.service';
@@ -41,10 +41,10 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
   private currentCategory = Category.Browse;
   private readonly numericDateFormatter: Intl.DateTimeFormat;
 
-  public selectedVersion: UntypedFormControl = new UntypedFormControl();
+  public selectedVersion = new FormControl<CatalogEntry | undefined>(undefined, { nonNullable: true });
 
   public get selectedVersionObject(): CatalogEntry | undefined {
-    return this.selectedVersion.value as CatalogEntry | undefined;
+    return this.selectedVersion.value;
   }
 
   public get isSelectedVersionInstalled(): boolean {

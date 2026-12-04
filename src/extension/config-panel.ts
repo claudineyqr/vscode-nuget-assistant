@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { disposeAll } from './services/fs-utils';
 import NuGetConfigMessageHandler from './services/nuget-config-message-handler';
 import { getWebviewHtml } from './webview-html';
 
@@ -54,12 +55,7 @@ export default class ConfigPanel {
     ConfigPanel.currentPanel = undefined;
     this.handler.dispose();
     this.panel.dispose();
-    while (this.disposables.length) {
-      const disposable = this.disposables.pop();
-      if (disposable) {
-        disposable.dispose();
-      }
-    }
+    disposeAll(this.disposables);
   }
 
   private getHtmlForWebview(): string {

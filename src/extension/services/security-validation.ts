@@ -1,5 +1,7 @@
 import * as net from 'node:net';
 import * as path from 'node:path';
+import * as ipaddr from 'ipaddr.js';
+import { normalizePathForComparison } from './fs-utils';
 
 export interface ResolvedNetworkAddress {
   address: string;
@@ -81,15 +83,11 @@ export function validateProjectTargets(selectedPaths: unknown, allowedPaths: str
   if (!Array.isArray(selectedPaths) || selectedPaths.length === 0 || selectedPaths.length > 100) {
     return [];
   }
-  const normalizeForComparison = (candidate: string): string => {
-    const resolved = path.resolve(candidate);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  const allowed = new Set(allowedPaths.map(normalizeForComparison));
+  const allowed = new Set(allowedPaths.map(normalizePathForComparison));
   const normalized = selectedPaths.map((candidate) =>
     typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 4096 ? path.resolve(candidate) : ''
   );
-  if (normalized.some((candidate) => !candidate || !allowed.has(normalizeForComparison(candidate)))) {
+  if (normalized.some((candidate) => !candidate || !allowed.has(normalizePathForComparison(candidate)))) {
     return [];
   }
   return Array.from(new Set(normalized));
@@ -115,18 +113,10 @@ export function redactPackageSourceCredentials<T extends { authorizationHeader?:
 }
 
 export function isPrivateNetworkAddress(address: string): boolean {
-  if (net.isIPv4(address)) {
-    const [a, b] = address.split('.').map(Number);
-    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
-      (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19));
-  }
-  if (!net.isIPv6(address)) {
+  if (!net.isIP(address) || !ipaddr.isValid(address)) {
     return true;
   }
-  const normalized = address.toLowerCase();
-  return normalized === '::' || normalized === '::1' || normalized.startsWith('fc') || normalized.startsWith('fd') ||
-    /^fe[89ab]/.test(normalized) || normalized.startsWith('::ffff:');
+  return ipaddr.parse(address).range() !== 'unicast';
 }
 
 export function selectRequestAddress(addresses: ResolvedNetworkAddress[], sameOriginAsSource: boolean): ResolvedNetworkAddress | undefined {

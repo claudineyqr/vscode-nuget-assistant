@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import ConfigPanel from './config-panel';
+import { disposeAll } from './services/fs-utils';
 import WebviewMessageHandler from './services/webview-message-handler';
 import { getWebviewHtml } from './webview-html';
 
@@ -85,12 +86,7 @@ export default class UiPanel {
 
     this.panel.dispose();
 
-    while (this.disposables.length) {
-      const disposable = this.disposables.pop();
-      if (disposable) {
-        disposable.dispose();
-      }
-    }
+    disposeAll(this.disposables);
   }
 
   private _getHtmlForWebview(): string {

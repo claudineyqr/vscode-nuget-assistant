@@ -3,6 +3,7 @@ import { firstValueFrom, map, of, throwError } from 'rxjs';
 import { PackageSource } from '../../shared/models/package-source';
 import { VersionService } from './version.service';
 import { NuGetApiService } from './nuget-api.service';
+import { mapV2JsonEntry } from './nuget-v2-client';
 
 describe('NuGetApiService', () => {
   const source: PackageSource = {
@@ -162,10 +163,7 @@ describe('NuGetApiService', () => {
   });
 
   it('maps NuGet V2 JSON fields whether values are strings or OData text objects', () => {
-    const service = createService(createHttpMock(() => of('')));
-    const mapper = service as unknown as { mapV2JsonEntry(item: Record<string, unknown>): Record<string, unknown> | null };
-
-    const entry = mapper.mapV2JsonEntry({
+    const entry = mapV2JsonEntry({
       Id: 'Example.Package',
       Version: '1.2.3',
       '@id': 'https://packages.example.test/package',
@@ -183,7 +181,7 @@ describe('NuGetApiService', () => {
       iconUrl: '',
       listed: false,
     });
-    expect(mapper.mapV2JsonEntry({ id: '', version: '1.0.0' })).toBeNull();
+    expect(mapV2JsonEntry({ id: '', version: '1.0.0' })).toBeNull();
   });
 
   it('searches NuGet V2 feeds and filters prerelease versions', async () => {

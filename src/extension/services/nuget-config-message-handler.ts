@@ -1,31 +1,25 @@
 import * as vscode from 'vscode';
 import { formatErrorMessage } from '../../shared/utils/error-message';
+import { ExtensionLogger } from './extension-logger';
+import { disposeAll } from './fs-utils';
 import NuGetConfigEditor from './nuget-config-editor';
 import { isRecord } from './security-validation';
 
 export default class NuGetConfigMessageHandler {
   private readonly disposables: vscode.Disposable[] = [];
-  private readonly editor: NuGetConfigEditor;
+  private readonly editor = new NuGetConfigEditor();
+  private readonly logger: ExtensionLogger;
 
   public constructor(
     private readonly webview: vscode.Webview,
-    private readonly outputChannel: vscode.OutputChannel
+    outputChannel: vscode.OutputChannel
   ) {
-    this.editor = new NuGetConfigEditor();
-    this.webview.onDidReceiveMessage(
-      (message: unknown) => this.handleMessage(message),
-      null,
-      this.disposables
-    );
+    this.logger = new ExtensionLogger(outputChannel);
+    this.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(message), null, this.disposables);
   }
 
   public dispose(): void {
-    while (this.disposables.length) {
-      const disposable = this.disposables.pop();
-      if (disposable) {
-        disposable.dispose();
-      }
-    }
+    disposeAll(this.disposables);
   }
 
   private handleMessage(message: unknown): void {
@@ -57,12 +51,7 @@ export default class NuGetConfigMessageHandler {
 
   private reportError(action: string, error: unknown): void {
     const details = formatErrorMessage(error);
-    const level = vscode.workspace
-      .getConfiguration?.('nuget-assistant')
-      ?.get<string>('loggingLevel', 'None') ?? 'None';
-    if (level !== 'None') {
-      this.outputChannel.appendLine(`[${new Date().toISOString()}] ${action}: ${details}`);
-    }
+    this.logger.logError(`${action}: ${details}`);
     this.webview.postMessage({ type: 'nuget-config-error', error: details });
   }
 }

@@ -18,6 +18,11 @@ export class NuGetConfigSourceDialogComponent {
   @Output() public readonly saveSource = new EventEmitter<void>();
   @Output() public readonly cancelRequest = new EventEmitter<void>();
 
-  public readonly passwordKeepPlaceholder = $localize`:@@nugetConfig.form.passwordKeepPlaceholder:Leave blank to keep the current password`;
-  public readonly passwordNewPlaceholder = $localize`:@@nugetConfig.form.passwordNewPlaceholder:Password or environment variable`;
+  public showPassword = false;
+  public readonly showPasswordLabel = $localize`:@@nugetConfig.form.showPassword:Show password`;
+  public readonly hidePasswordLabel = $localize`:@@nugetConfig.form.hidePassword:Hide password`;
+
+  public togglePasswordVisibility(): void {
+    this.showPassword = !this.showPassword;
+  }
 }

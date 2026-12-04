@@ -76,18 +76,29 @@
               i18n="@@nugetConfig.error.credentialsIncomplete">Enter both a username and a password.</span>
             }
           </label>
-          <label class="block min-w-0">
-            <span class="mb-1 block text-xs font-semibold text-vscode-muted"
-              i18n="@@nugetConfig.form.password">Password</span>
-            <input
-              class="h-8 w-full rounded-md border border-vscode-input-border bg-vscode-input px-2 text-sm text-vscode-input-foreground placeholder:text-vscode-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
-              type="password" formControlName="password" autocomplete="new-password"
-              [attr.placeholder]="hasPassword ? passwordKeepPlaceholder : passwordNewPlaceholder" />
+          <div class="block min-w-0">
+            <label class="mb-1 block text-xs font-semibold text-vscode-muted" for="nuget-source-password"
+              i18n="@@nugetConfig.form.password">Password</label>
+            <div class="flex items-center gap-1">
+              <input id="nuget-source-password"
+                class="h-8 min-w-0 flex-1 rounded-md border border-vscode-input-border bg-vscode-input px-2 text-sm text-vscode-input-foreground placeholder:text-vscode-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
+                [type]="showPassword ? 'text' : 'password'" formControlName="password" autocomplete="new-password"
+                placeholder="Password or environment variable"
+                i18n-placeholder="@@nugetConfig.form.passwordNewPlaceholder" />
+              <button type="button"
+                class="button secondary inline-flex size-8 shrink-0 select-none items-center justify-center rounded-md border border-vscode-border bg-vscode-secondary text-xs text-vscode-secondary-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
+                (click)="togglePasswordVisibility()"
+                [attr.title]="showPassword ? hidePasswordLabel : showPasswordLabel"
+                [attr.aria-label]="showPassword ? hidePasswordLabel : showPasswordLabel"
+                [attr.aria-pressed]="showPassword">
+                <fa-icon [icon]="showPassword ? 'eye-slash' : 'eye'"></fa-icon>
+              </button>
+            </div>
             @if (form.get('password')?.hasError('passwordRequired')) {
             <span class="mt-1 block text-xs text-vscode-error" i18n="@@nugetConfig.error.passwordRequired">Enter a
               password for these credentials.</span>
             }
-          </label>
+          </div>
         </div>
         @if (hasPassword) {
         <label class="mt-2 flex items-center gap-2 text-sm">

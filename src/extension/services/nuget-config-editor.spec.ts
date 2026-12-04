@@ -55,7 +55,7 @@ describe('NuGetConfigEditor', () => {
     expect(snapshot.files.every((file) => file.kind !== 'project')).toBe(true);
   });
 
-  it('loads sources, disabled state, and credential metadata without exposing passwords', async () => {
+  it('loads sources, disabled state, and saved clear-text credentials', async () => {
     writeUserConfig(`<?xml version="1.0" encoding="utf-8"?>
 <configuration>
   <packageSources>
@@ -83,10 +83,10 @@ describe('NuGetConfigEditor', () => {
         url: 'https://private.example/v3/index.json',
         enabled: false,
         username: 'user',
+        password: 'secret',
         hasPassword: true,
       },
     ]);
-    expect(JSON.stringify(snapshot)).not.toContain('secret');
   });
 
   it('creates a missing configuration file with the managed sections', async () => {
@@ -110,7 +110,7 @@ describe('NuGetConfigEditor', () => {
     expect(text).toContain('value="secret"');
     expect(snapshot.fileExists).toBe(true);
     expect(snapshot.sources.map((source) => source.name)).toEqual(['nuget.org', 'Private']);
-    expect(snapshot.sources[1]).toMatchObject({ enabled: false, username: 'user', hasPassword: true });
+    expect(snapshot.sources[1]).toMatchObject({ enabled: false, username: 'user', password: 'secret', hasPassword: true });
   });
 
   it('edits sources while preserving unrelated XML and existing attributes', async () => {

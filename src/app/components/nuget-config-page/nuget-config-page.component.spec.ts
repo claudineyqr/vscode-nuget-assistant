@@ -56,6 +56,7 @@ describe('NuGetConfigPageComponent', () => {
         url: 'https://private.example/v3/index.json',
         enabled: true,
         username: 'user',
+        password: 'secret',
         hasPassword: true,
       },
     ],
@@ -89,6 +90,29 @@ describe('NuGetConfigPageComponent', () => {
     expect(fixture.nativeElement.querySelector('[aria-labelledby="nuget-config-title"]')).not.toBeNull();
   });
 
+  it('renders a static configuration file block when only one file is available', () => {
+    const singleFileSnapshot: NuGetConfigSnapshot = {
+      ...snapshot,
+      files: [snapshot.files[0]],
+    };
+    config.next(singleFileSnapshot);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('select#nuget-config-file')).toBeNull();
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('User configuration');
+    expect(text.split(snapshot.files[0].path).length - 1).toBe(1);
+  });
+
+  it('renders a dropdown selector when multiple configuration files are available', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    const select = fixture.nativeElement.querySelector('select#nuget-config-file') as HTMLSelectElement | null;
+    expect(select).not.toBeNull();
+    expect(select?.options).toHaveLength(2);
+  });
+
   it('routes extension messages into the configuration state', () => {
     window.dispatchEvent(new MessageEvent('message', {
       data: { type: 'nuget-config', data: snapshot },
@@ -105,14 +129,22 @@ describe('NuGetConfigPageComponent', () => {
     expect(configServiceMock.changeError).toHaveBeenCalledWith('Invalid configuration');
   });
 
-  it('applies a loaded snapshot without exposing credentials', () => {
+  it('applies a loaded snapshot and populates saved credentials in the editor', () => {
     config.next(snapshot);
     fixture.detectChanges();
 
     expect(component.selectedFilePath).toBe(snapshot.selectedFilePath);
     expect(component.sources).toHaveLength(2);
     expect(component.sources[1].username).toBe('user');
+    expect(component.sources[1].password).toBe('secret');
     expect(component.sources[1].hasPassword).toBe(true);
+    expect(component.isDirty).toBe(false);
+
+    component.startEdit(component.sources[1], 1);
+    expect(component.sourceForm.get('username')?.value).toBe('user');
+    expect(component.sourceForm.get('password')?.value).toBe('secret');
+
+    component.applySource();
     expect(component.isDirty).toBe(false);
   });
 
@@ -152,7 +184,7 @@ describe('NuGetConfigPageComponent', () => {
     ]);
   });
 
-  it('keeps an existing password when the password field is left blank', () => {
+  it('keeps an existing password when credentials are unchanged', () => {
     config.next(snapshot);
     fixture.detectChanges();
 
@@ -161,14 +193,13 @@ describe('NuGetConfigPageComponent', () => {
       name: 'Private',
       url: 'https://private.example/v3/index.json?updated=1',
       enabled: true,
-      username: 'user',
-      password: '',
       removeCredentials: false,
     });
     component.applySource();
 
     expect(component.sources[1]).toMatchObject({
       credentialAction: 'keep',
+      password: 'secret',
       hasPassword: true,
     });
     expect(component.isDirty).toBe(true);
@@ -181,6 +212,50 @@ describe('NuGetConfigPageComponent', () => {
         expect.objectContaining({ name: 'Private', credentials: { action: 'keep' } }),
       ])
     );
+  });
+
+  it('replaces stored credentials when the saved password is updated', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    component.startEdit(component.sources[1], 1);
+    component.sourceForm.patchValue({
+      password: 'updated-secret',
+    });
+    component.applySource();
+
+    expect(component.sources[1]).toMatchObject({
+      credentialAction: 'replace',
+      username: 'user',
+      password: 'updated-secret',
+      hasPassword: true,
+    });
+
+    component.save();
+
+    expect(configServiceMock.save).toHaveBeenCalledWith(
+      snapshot.selectedFilePath,
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Private',
+          credentials: { action: 'replace', username: 'user', password: 'updated-secret' },
+        }),
+      ])
+    );
+  });
+
+  it('requires a password when the displayed saved password is cleared', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    component.startEdit(component.sources[1], 1);
+    component.sourceForm.patchValue({
+      password: '',
+    });
+    component.applySource();
+
+    expect(component.sourceForm.get('password')?.hasError('passwordRequired')).toBe(true);
+    expect(component.editing).not.toBeNull();
   });
 
   it('removes stored credentials when requested', () => {

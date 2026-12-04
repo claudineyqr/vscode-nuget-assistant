@@ -11,6 +11,7 @@ export interface NuGetConfigSource {
   url: string;
   enabled: boolean;
   username?: string;
+  password?: string;
   hasPassword: boolean;
 }
 

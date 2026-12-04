@@ -55,6 +55,31 @@ describe('NuGetConfigSourceDialogComponent', () => {
     expect(text).toContain('Enter a name for the package source.');
   });
 
+  it('displays the saved password and toggles password visibility', () => {
+    form.get('password')?.setValue('saved-secret');
+    component.hasPassword = true;
+    fixture.detectChanges();
+
+    const input = fixture.nativeElement.querySelector('#nuget-source-password') as HTMLInputElement;
+    const toggle = fixture.nativeElement.querySelector('button[aria-pressed]') as HTMLButtonElement;
+
+    expect(input.value).toBe('saved-secret');
+    expect(input.type).toBe('password');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(input.type).toBe('text');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    toggle.click();
+    fixture.detectChanges();
+
+    expect(input.type).toBe('password');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('emits save on submit and cancel only through buttons', () => {
     const save = jest.fn();
     const cancel = jest.fn();

@@ -63,6 +63,8 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
   public editing: EditingState | null = null;
   public editingHasPassword = false;
 
+  public readonly fileSectionLabel = $localize`:@@nugetConfig.file.label:Configuration file`;
+
   private baselineSignature = '';
   private readonly fileLabels: Record<NuGetConfigFileInfo['kind'], string> = {
     user: $localize`:@@nugetConfig.file.user:User configuration`,
@@ -102,8 +104,12 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
     this.listenForFileSelection();
   }
 
+  public getFileKindLabel(file: NuGetConfigFileInfo): string {
+    return this.fileLabels[file.kind];
+  }
+
   public getFileLabel(file: NuGetConfigFileInfo): string {
-    return `${this.fileLabels[file.kind]} — ${file.path}`;
+    return `${this.getFileKindLabel(file)} — ${file.path}`;
   }
 
   public requestFileChange(filePath: string): void {
@@ -141,7 +147,7 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
       url: source.url,
       enabled: source.enabled,
       username: source.username,
-      password: '',
+      password: source.password ?? '',
       removeCredentials: false,
     });
   }
@@ -193,6 +199,7 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
 
     const existingHasCredentials = Boolean(existing?.username) || (existing?.hasPassword ?? false);
     const existingHasPassword = existing?.hasPassword ?? false;
+    const existingPassword = existing?.password;
     let credentialAction: NuGetConfigCredentialAction;
     let finalUsername: string;
     let finalPassword: string | undefined;
@@ -203,23 +210,28 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
       finalUsername = '';
       finalPassword = undefined;
       hasPassword = false;
-    } else if (existingHasCredentials && username === existing?.username && password.length === 0) {
+    } else if (
+      existingHasCredentials &&
+      username === (existing?.username ?? '') &&
+      (password === (existingPassword ?? '') || (existingPassword === undefined && password.length === 0))
+    ) {
       credentialAction = existing?.credentialAction ?? 'keep';
       finalUsername = existing?.username ?? '';
-      finalPassword = existing?.password;
+      finalPassword = existingPassword;
       hasPassword = existingHasPassword;
     } else if (username.length > 0 || password.length > 0) {
       if (username.length === 0) {
         this.sourceForm.get('username')?.setErrors({ credentialsIncomplete: true });
         return;
       }
-      if (!existingHasPassword && password.length === 0) {
+      const canKeepUnknownPassword = existingHasPassword && existingPassword === undefined;
+      if (password.length === 0 && !canKeepUnknownPassword) {
         this.sourceForm.get('password')?.setErrors({ passwordRequired: true });
         return;
       }
       credentialAction = 'replace';
       finalUsername = username;
-      finalPassword = password.length > 0 ? password : existing?.password;
+      finalPassword = password.length > 0 ? password : existingPassword;
       hasPassword = existingHasPassword || password.length > 0;
     } else if (existingHasCredentials) {
       this.sourceForm.get('username')?.setErrors({ credentialsIncomplete: true });
@@ -238,7 +250,7 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
       username: finalUsername,
       hasPassword,
       credentialAction,
-      password: credentialAction === 'replace' ? finalPassword : undefined,
+      password: credentialAction === 'remove' ? undefined : finalPassword,
       originalName: existing?.originalName ?? (index === null ? undefined : existing?.name),
     };
     if (index === null) {
@@ -360,11 +372,13 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
     this.subscriptions.add(
       this.configService.loading.subscribe((isLoading) => {
         this.isLoading = isLoading;
+        this.updateFileControlDisabledState();
       })
     );
     this.subscriptions.add(
       this.configService.saving.subscribe((isSaving) => {
         this.isSaving = isSaving;
+        this.updateFileControlDisabledState();
       })
     );
     this.subscriptions.add(
@@ -406,6 +420,7 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
       url: source.url,
       enabled: source.enabled,
       username: source.username ?? '',
+      password: source.password,
       hasPassword: source.hasPassword,
       credentialAction: 'keep',
       originalName: source.name,
@@ -417,6 +432,14 @@ export class NuGetConfigPageComponent extends BaseComponent implements OnInit {
     this.editingHasPassword = false;
     this.errorMessage = null;
     this.configService.load(filePath);
+  }
+
+  private updateFileControlDisabledState(): void {
+    if (this.isLoading || this.isSaving) {
+      this.fileControl.disable({ emitEvent: false });
+    } else {
+      this.fileControl.enable({ emitEvent: false });
+    }
   }
 
   private getSignature(): string {

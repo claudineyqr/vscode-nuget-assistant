@@ -9,18 +9,26 @@
   </header>
 
   <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+    @if (files.length) {
     <div class="mb-4">
-      <label class="mb-1 block text-xs font-semibold text-vscode-muted" for="nuget-config-file"
-        i18n="@@nugetConfig.file.label">Configuration file</label>
+      @if (files.length > 1) {
+      <label class="mb-1 block text-xs font-semibold text-vscode-muted" for="nuget-config-file">{{ fileSectionLabel }}</label>
       <select id="nuget-config-file"
         class="drop-down h-8 w-full rounded-md border border-vscode-input-border bg-vscode-input px-2 text-sm text-vscode-input-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus disabled:cursor-not-allowed disabled:opacity-60"
-        [formControl]="fileControl" [disabled]="isLoading || isSaving">
+        [formControl]="fileControl" [attr.title]="selectedFilePath">
         @for (file of files; track file.path) {
         <option [value]="file.path">{{ getFileLabel(file) }}</option>
         }
       </select>
-      @if (selectedFilePath) {
-      <p class="mt-1 break-all text-xs text-vscode-muted">{{ selectedFilePath }}</p>
+      } @else {
+      <p class="mb-1 text-xs font-semibold text-vscode-muted">{{ fileSectionLabel }}</p>
+      <div
+        class="flex flex-wrap items-center gap-2 rounded-md border border-vscode-border bg-vscode-secondary/20 px-3 py-2">
+        <span class="rounded bg-vscode-secondary px-1.5 py-0.5 text-[10px] font-medium text-vscode-muted">
+          {{ getFileKindLabel(files[0]) }}
+        </span>
+        <span class="min-w-0 break-all text-xs text-vscode-foreground">{{ files[0].path }}</span>
+      </div>
       }
       @if (!isLoading && !fileExists) {
       <p class="mt-1 text-xs text-vscode-warning" i18n="@@nugetConfig.file.missing">
@@ -28,6 +36,7 @@
       </p>
       }
     </div>
+    }
 
     @if (pendingFilePath) {
     <div class="mb-4 flex flex-wrap items-center gap-2 rounded-md border border-vscode-warning/40 bg-vscode-warning/10 px-3 py-2 text-sm"

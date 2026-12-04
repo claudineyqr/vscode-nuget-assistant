@@ -133,12 +133,13 @@ export default class NuGetConfigEditor {
       }
     }
 
-    const credentials = new Map<string, { username?: string; hasPassword: boolean }>();
+    const credentials = new Map<string, { username?: string; password?: string; hasPassword: boolean }>();
     for (const section of parsed.packageSourceCredentials) {
       const usernameEntry = section.add.find((entry) => entry.$?.['key']?.toLowerCase() === 'username');
       const passwordEntry = section.add.find((entry) => entry.$?.['key']?.toLowerCase() === 'cleartextpassword');
       credentials.set(normalizeSourceName(section.decodedName), {
         username: usernameEntry?.$?.['value'],
+        password: passwordEntry?.$?.['value'],
         hasPassword: passwordEntry !== undefined,
       });
     }
@@ -149,6 +150,7 @@ export default class NuGetConfigEditor {
         ...source,
         enabled: !disabled.get(key),
         username: credential?.username,
+        password: credential?.password,
         hasPassword: credential?.hasPassword ?? false,
       };
     });

@@ -15,3 +15,12 @@ export interface PackageOperationStatus {
   packageId: string;
   packageCount?: number;
 }
+
+export interface NuGetHttpResponseMessage {
+  type: 'nuget-http-response';
+  requestId: string;
+  statusCode: number;
+  statusMessage?: string;
+  body?: string;
+  error?: string;
+}

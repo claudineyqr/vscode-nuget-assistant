@@ -86,20 +86,7 @@ export default class NuGetConfigEditor {
       }
     }
 
-    const credentials = new Map<string, { username?: string; password?: string; hasPassword: boolean }>();
-    const credentialsSection = findDirectChildElement(root, 'packageSourceCredentials');
-    if (credentialsSection) {
-      for (const sourceElement of getDirectChildElements(credentialsSection)) {
-        const adds = getDirectChildElements(sourceElement, 'add');
-        const usernameEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'username');
-        const passwordEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'cleartextpassword');
-        credentials.set(normalizeSourceName(sourceElement.tagName), {
-          username: usernameEntry?.getAttribute('value') ?? undefined,
-          password: passwordEntry?.getAttribute('value') ?? undefined,
-          hasPassword: passwordEntry !== undefined,
-        });
-      }
-    }
+    const credentials = readCredentialsMap(root);
 
     return Array.from(sources.entries()).map(([key, source]) => {
       const credential = credentials.get(key);
@@ -112,6 +99,25 @@ export default class NuGetConfigEditor {
       };
     });
   }
+}
+
+function readCredentialsMap(root: Element): Map<string, { username?: string; password?: string; hasPassword: boolean }> {
+  const credentials = new Map<string, { username?: string; password?: string; hasPassword: boolean }>();
+  const credentialsSection = findDirectChildElement(root, 'packageSourceCredentials');
+  if (!credentialsSection) {
+    return credentials;
+  }
+  for (const sourceElement of getDirectChildElements(credentialsSection)) {
+    const adds = getDirectChildElements(sourceElement, 'add');
+    const usernameEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'username');
+    const passwordEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'cleartextpassword');
+    credentials.set(normalizeSourceName(sourceElement.tagName), {
+      username: usernameEntry?.getAttribute('value') ?? undefined,
+      password: passwordEntry?.getAttribute('value') ?? undefined,
+      hasPassword: passwordEntry !== undefined,
+    });
+  }
+  return credentials;
 }
 
 function parseConfigDocument(text: string, filePath: string): ParsedXmlDocument {
@@ -135,14 +141,9 @@ function collectExistingContext(root: Element): ExistingConfigContext {
   );
 
   const existingPasswordSources = new Set<string>();
-  const credentialsSection = findDirectChildElement(root, 'packageSourceCredentials');
-  if (credentialsSection) {
-    for (const sourceElement of getDirectChildElements(credentialsSection)) {
-      const hasPassword = getDirectChildElements(sourceElement, 'add')
-        .some((entry) => entry.getAttribute('key')?.toLowerCase() === 'cleartextpassword');
-      if (hasPassword) {
-        existingPasswordSources.add(normalizeSourceName(sourceElement.tagName));
-      }
+  for (const [key, credential] of readCredentialsMap(root)) {
+    if (credential.hasPassword) {
+      existingPasswordSources.add(key);
     }
   }
 

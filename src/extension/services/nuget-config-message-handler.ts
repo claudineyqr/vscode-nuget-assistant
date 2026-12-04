@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { formatErrorMessage } from '../../shared/utils/error-message';
 import { ExtensionLogger } from './extension-logger';
-import { disposeAll } from './fs-utils';
+import { disposeAll } from './disposables';
 import NuGetConfigEditor from './nuget-config-editor';
 import { isRecord } from './security-validation';
 

@@ -2,6 +2,7 @@ import * as dns from 'node:dns';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import * as vscode from 'vscode';
+import { NuGetHttpResponseMessage } from '../../shared/models/extension-message';
 import { PackageSource } from '../../shared/models/package-source';
 import { NuGetHttpRequestMessage } from '../../shared/models/ui-message';
 import { formatErrorMessage, sanitizeUrl } from '../../shared/utils/error-message';
@@ -12,6 +13,7 @@ import {
   createPinnedAddressLookup,
   isValidRequestHeaders,
   parseHttpUrl,
+  parseRedirectUrl,
   selectRequestAddress,
   shouldSendSourceAuthorization,
 } from './security-validation';
@@ -19,20 +21,7 @@ import {
 const MAX_REDIRECTS = 5;
 const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
-
-export interface NuGetHttpResponsePayload {
-  type: 'nuget-http-response';
-  requestId: string;
-  statusCode: number;
-  statusMessage?: string;
-  body?: string;
-  error?: string;
-}
-
-export interface ActiveNuGetRequest {
-  cancelled: boolean;
-  connections: Set<http.ClientRequest>;
-}
+const CANCELLED_MESSAGE = 'NuGet request cancelled.';
 
 interface HttpTextResult {
   statusCode: number;
@@ -41,14 +30,14 @@ interface HttpTextResult {
 }
 
 export class NuGetHttpClient {
-  private readonly activeRequests = new Map<string, ActiveNuGetRequest>();
+  private readonly activeRequests = new Map<string, AbortController>();
 
   public constructor(private readonly logger: ExtensionLogger) {}
 
   public async handleRequest(
     message: NuGetHttpRequestMessage,
     configuredSources: PackageSource[],
-    postMessage: (payload: NuGetHttpResponsePayload) => unknown
+    postMessage: (payload: NuGetHttpResponseMessage) => unknown
   ): Promise<void> {
     const requestedUrl = parseHttpUrl(message.url);
     const sourceUrl = parseHttpUrl(message.sourceUrl);
@@ -63,45 +52,48 @@ export class NuGetHttpClient {
       return;
     }
 
-    const activeRequest: ActiveNuGetRequest = { cancelled: false, connections: new Set() };
-    this.activeRequests.set(message.requestId, activeRequest);
+    const controller = new AbortController();
+    this.activeRequests.set(message.requestId, controller);
     try {
-      const response = await this.requestText(requestedUrl, sourceUrl, message.headers, activeRequest, configuredSource.authorizationHeader);
-      if (activeRequest.cancelled) {
+      const response = await this.requestText(
+        requestedUrl,
+        sourceUrl,
+        message.headers,
+        controller.signal,
+        configuredSource.authorizationHeader
+      );
+      if (controller.signal.aborted) {
         return;
       }
       postMessage({ type: 'nuget-http-response', requestId: message.requestId, ...response });
       this.logger.logHttpResponse(response.statusCode, sanitizeUrl(message.url));
     } catch (error) {
-      if (activeRequest.cancelled) {
+      if (controller.signal.aborted) {
         return;
       }
       const details = formatErrorMessage(error);
       postMessage({ type: 'nuget-http-response', requestId: message.requestId, statusCode: 0, error: details });
       this.logger.logError(`NuGet HTTP failed in ${sanitizeUrl(message.url)}: ${details}`);
     } finally {
-      if (this.activeRequests.get(message.requestId) === activeRequest) {
+      if (this.activeRequests.get(message.requestId) === controller) {
         this.activeRequests.delete(message.requestId);
       }
     }
   }
 
   public cancelAll(): void {
-    for (const activeRequest of this.activeRequests.values()) {
-      activeRequest.cancelled = true;
-      for (const connection of activeRequest.connections) {
-        connection.destroy(new Error('NuGet request cancelled.'));
-      }
-      activeRequest.connections.clear();
-    }
+    const controllers = Array.from(this.activeRequests.values());
     this.activeRequests.clear();
+    for (const controller of controllers) {
+      controller.abort(new Error(CANCELLED_MESSAGE));
+    }
   }
 
   public async requestText(
     initialUrl: URL,
     sourceUrl: URL,
     headers: Record<string, string>,
-    activeRequest: ActiveNuGetRequest,
+    signal: AbortSignal,
     authorizationHeader?: string
   ): Promise<HttpTextResult> {
     let currentUrl = initialUrl;
@@ -109,9 +101,7 @@ export class NuGetHttpClient {
     let authorizationAllowed = initialUrl.origin === sourceUrl.origin;
 
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      if (activeRequest.cancelled) {
-        throw new Error('NuGet request cancelled.');
-      }
+      throwIfAborted(signal);
 
       const sameOriginAsSource = currentUrl.origin === sourceUrl.origin;
       const sendAuthorization = Boolean(
@@ -126,9 +116,8 @@ export class NuGetHttpClient {
 
       const hostname = currentUrl.hostname.replace(/^\[|\]$/g, '');
       const addresses = await dns.promises.lookup(hostname, { all: true, verbatim: true });
-      if (activeRequest.cancelled) {
-        throw new Error('NuGet request cancelled.');
-      }
+      throwIfAborted(signal);
+
       const selectedAddress = selectRequestAddress(addresses, sameOriginAsSource);
       if (!selectedAddress) {
         throw new Error('The NuGet source host could not be resolved.');
@@ -138,7 +127,7 @@ export class NuGetHttpClient {
         currentUrl,
         buildRequestHeaders(headers, sendAuthorization ? authorizationHeader : undefined),
         createPinnedAddressLookup(selectedAddress),
-        activeRequest
+        signal
       );
 
       if (hop.redirectUrl) {
@@ -156,7 +145,7 @@ export class NuGetHttpClient {
     url: URL,
     requestHeaders: Record<string, string>,
     lookup: ReturnType<typeof createPinnedAddressLookup>,
-    activeRequest: ActiveNuGetRequest
+    signal: AbortSignal
   ): Promise<{ redirectUrl?: URL; result?: HttpTextResult }> {
     const transport = url.protocol === 'https:' ? https : http;
     const sanitized = sanitizeUrl(url.toString());
@@ -164,7 +153,12 @@ export class NuGetHttpClient {
     this.logger.logHttpDebug(`HTTP GET ${sanitized}`);
 
     return new Promise((resolve, reject) => {
-      const request = transport.request(url, { method: 'GET', headers: requestHeaders, lookup }, (response) => {
+      if (signal.aborted) {
+        reject(new Error(CANCELLED_MESSAGE));
+        return;
+      }
+
+      const request = transport.request(url, { method: 'GET', headers: requestHeaders, lookup, signal }, (response) => {
         const statusCode = response.statusCode ?? 0;
         const location = response.headers.location;
         if (location && REDIRECT_STATUS_CODES.has(statusCode)) {
@@ -187,8 +181,9 @@ export class NuGetHttpClient {
         );
       });
 
-      activeRequest.connections.add(request);
-      request.on('close', () => activeRequest.connections.delete(request));
+      const onAbort = () => request.destroy(new Error(CANCELLED_MESSAGE));
+      signal.addEventListener('abort', onAbort, { once: true });
+      request.on('close', () => signal.removeEventListener('abort', onAbort));
       request.on('error', (error) => {
         this.logger.logHttpDebug(`HTTP request failed for ${sanitized} in ${Date.now() - startedAt} ms: ${formatErrorMessage(error)}`);
         reject(error);
@@ -241,6 +236,12 @@ export class NuGetHttpClient {
   }
 }
 
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new Error(CANCELLED_MESSAGE);
+  }
+}
+
 function buildRequestHeaders(headers: Record<string, string>, authorizationHeader?: string): Record<string, string> {
   const result: Record<string, string> = { 'accept-encoding': 'gzip' };
   for (const [name, value] of Object.entries(headers)) {
@@ -252,16 +253,4 @@ function buildRequestHeaders(headers: Record<string, string>, authorizationHeade
     result['authorization'] = authorizationHeader;
   }
   return result;
-}
-
-function parseRedirectUrl(location: string, baseUrl: URL): URL | undefined {
-  try {
-    const redirectUrl = new URL(location, baseUrl);
-    if ((redirectUrl.protocol !== 'http:' && redirectUrl.protocol !== 'https:') || redirectUrl.username || redirectUrl.password) {
-      return undefined;
-    }
-    return redirectUrl;
-  } catch {
-    return undefined;
-  }
 }

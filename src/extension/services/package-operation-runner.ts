@@ -16,6 +16,13 @@ import { TaskManager, type TaskPreparation } from './task-manager';
 
 type ShellArg = string | { value: string; quoting: vscode.ShellQuoting };
 
+interface BatchRestoreContext {
+  projectPath: string;
+  packages: InstallMessage[];
+  packageIds: string[];
+  logDirectory: string;
+}
+
 export class PackageOperationRunner {
   private readonly taskName = 'nuget-assistant';
 
@@ -188,19 +195,24 @@ export class PackageOperationRunner {
     const packageIds = packages.map((item) => item.packageId);
     this.taskManager.executeTask(
       () => {
-        const logDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'nuget-assistant-restore-'));
+        const context: BatchRestoreContext = {
+          projectPath,
+          packages,
+          packageIds,
+          logDirectory: fs.mkdtempSync(path.join(os.tmpdir(), 'nuget-assistant-restore-')),
+        };
         let rollback: (() => void) | undefined;
         try {
           rollback = this.projectFileEditor.applyMany(
             projectPath,
             packages.map(({ packageId, packageVersion }) => ({ packageId, version: packageVersion }))
           );
-          return Promise.resolve(this.createBatchRestorePreparation(projectPath, packages, rollback, logDirectory, 1));
+          return Promise.resolve(this.createBatchRestorePreparation(context, rollback, 1));
         } catch (error) {
           if (rollback) {
             this.tryRollbackBatch(rollback, packageIds);
           }
-          this.removeRestoreLogs(logDirectory, []);
+          this.removeRestoreLogs(context.logDirectory, []);
           throw error;
         }
       },
@@ -209,47 +221,42 @@ export class PackageOperationRunner {
   }
 
   private createBatchRestorePreparation(
-    projectPath: string,
-    packages: InstallMessage[],
+    context: BatchRestoreContext,
     rollback: () => void,
-    logDirectory: string,
     attempt: number
   ): TaskPreparation {
-    const packageIds = packages.map((item) => item.packageId);
-    const logPath = path.join(logDirectory, `restore-${attempt}.log`);
+    const logPath = path.join(context.logDirectory, `restore-${attempt}.log`);
     return {
-      task: this.createMsBuildRestoreTask(projectPath, logPath),
+      task: this.createMsBuildRestoreTask(context.projectPath, logPath),
       onProcessEnd: (exitCode): TaskPreparation | void => {
         if (exitCode === 0) {
-          this.removeRestoreLogs(logDirectory, [logPath]);
+          this.removeRestoreLogs(context.logDirectory, [logPath]);
           return;
         }
         if (exitCode === undefined) {
-          this.tryRollbackBatch(rollback, packageIds);
-          this.removeRestoreLogs(logDirectory, [logPath]);
+          this.tryRollbackBatch(rollback, context.packageIds);
+          this.removeRestoreLogs(context.logDirectory, [logPath]);
           return;
         }
 
-        const failedIds = findFailedPackageIds(this.readRestoreDiagnostics(logPath), packageIds);
-        if (failedIds.length > 0 && failedIds.length < packageIds.length) {
-          return this.prepareSelectiveRetry(projectPath, packages, failedIds, rollback, exitCode, logDirectory, logPath, attempt + 1);
+        const failedIds = findFailedPackageIds(this.readRestoreDiagnostics(logPath), context.packageIds);
+        if (failedIds.length > 0 && failedIds.length < context.packageIds.length) {
+          return this.prepareSelectiveRetry(context, failedIds, rollback, exitCode, logPath, attempt + 1);
         }
-        this.reportBatchRollbackFailure(rollback, packageIds, exitCode, logDirectory, [logPath]);
+        this.reportBatchRollbackFailure(rollback, context.packageIds, exitCode, context.logDirectory, [logPath]);
       },
     };
   }
 
   private prepareSelectiveRetry(
-    projectPath: string,
-    packages: InstallMessage[],
+    context: BatchRestoreContext,
     failedPackageIds: string[],
     rollback: () => void,
     originalExitCode: number,
-    logDirectory: string,
     firstLogPath: string,
     retryAttempt: number
   ): TaskPreparation | void {
-    const packageIds = packages.map((item) => item.packageId);
+    const { projectPath, packages, packageIds, logDirectory } = context;
     if (!this.tryRollbackBatch(rollback, packageIds)) {
       this.removeRestoreLogs(logDirectory, [firstLogPath]);
       return;

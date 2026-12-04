@@ -145,7 +145,7 @@ export default class NuGetConfigLoader {
       section,
       sources,
       (key) => key,
-      (key, value) => ({ name: key, url: value, authorizationHeader: undefined })
+      (key, value) => (value ? { name: key, url: value, authorizationHeader: undefined } : undefined)
     );
   }
 

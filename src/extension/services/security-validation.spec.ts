@@ -7,6 +7,7 @@ import {
   isValidPackageVersion,
   isValidRequestHeaders,
   parseHttpUrl,
+  parseRedirectUrl,
   redactPackageSourceCredentials,
   shouldSendSourceAuthorization,
   selectRequestAddress,
@@ -104,11 +105,20 @@ describe('extension security validation', () => {
   });
 
   it('identifies local, private, and non-routable addresses', () => {
-    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.4', '192.168.1.2', '169.254.1.1', '::1', 'fd00::1', 'fe80::1']) {
+    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.4', '192.168.1.2', '169.254.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']) {
       expect(isPrivateNetworkAddress(address)).toBe(true);
     }
     expect(isPrivateNetworkAddress('8.8.8.8')).toBe(false);
+    expect(isPrivateNetworkAddress('::ffff:8.8.8.8')).toBe(false);
     expect(isPrivateNetworkAddress('2606:4700:4700::1111')).toBe(false);
+  });
+
+  it('validates redirect target URLs against protocol and embedded credentials', () => {
+    const base = new URL('https://packages.example.test/v3/index.json');
+    expect(parseRedirectUrl('/v3/query', base)?.toString()).toBe('https://packages.example.test/v3/query');
+    expect(parseRedirectUrl('https://cdn.example.test/pkg.json', base)?.toString()).toBe('https://cdn.example.test/pkg.json');
+    expect(parseRedirectUrl('file:///etc/passwd', base)).toBeUndefined();
+    expect(parseRedirectUrl('https://user:pass@cdn.example.test/pkg.json', base)).toBeUndefined();
   });
 
   it('supports the Node lookup callback format that requests all addresses', () => {

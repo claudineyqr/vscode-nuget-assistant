@@ -1,6 +1,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as vscode from 'vscode';
+
+const CENTRAL_PACKAGE_MANAGEMENT_ENABLED_PATTERN =
+  /<ManagePackageVersionsCentrally\b[^>]*>\s*true\s*<\/ManagePackageVersionsCentrally>/i;
 
 export function normalizePathForComparison(filePath: string): string {
   const resolved = path.resolve(filePath);
@@ -21,6 +23,10 @@ export function walkAncestors(startFolder: string, order: 'leaf-to-root' | 'root
   return order === 'root-to-leaf' ? folders.reverse() : folders;
 }
 
+export function isCentralPackageManagementEnabled(content: string): boolean {
+  return CENTRAL_PACKAGE_MANAGEMENT_ENABLED_PATTERN.test(content);
+}
+
 export function findCentralPackagesFile(startFolder: string): string | undefined {
   for (const folder of walkAncestors(startFolder, 'leaf-to-root')) {
     const candidate = path.join(folder, 'Directory.Packages.props');
@@ -28,16 +34,9 @@ export function findCentralPackagesFile(startFolder: string): string | undefined
       continue;
     }
     const content = fs.readFileSync(candidate, 'utf8');
-    if (/<PackageVersion\b/i.test(content) || /<ManagePackageVersionsCentrally\b[^>]*>\s*true\s*</i.test(content)) {
+    if (/<PackageVersion\b/i.test(content) || isCentralPackageManagementEnabled(content)) {
       return candidate;
     }
   }
   return undefined;
-}
-
-export function disposeAll(disposables: vscode.Disposable[]): void {
-  const toDispose = disposables.splice(0, disposables.length);
-  for (const disposable of toDispose) {
-    disposable.dispose();
-  }
 }

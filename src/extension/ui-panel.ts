@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import ConfigPanel from './config-panel';
-import { disposeAll } from './services/fs-utils';
+import { disposeAll } from './services/disposables';
 import WebviewMessageHandler from './services/webview-message-handler';
 import { getWebviewHtml } from './webview-html';
 

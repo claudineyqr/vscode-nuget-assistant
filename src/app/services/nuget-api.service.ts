@@ -12,9 +12,9 @@ import {
   catalogEntriesToPackageRow,
   filterAndSortPackageRows,
   isPrereleaseVersion,
-  NuGetV2Client,
   trimTrailingSlashes,
-} from './nuget-v2-client';
+} from './nuget-feed.utils';
+import { NuGetV2Client } from './nuget-v2-client';
 import { VersionService } from './version.service';
 import { VscodeService } from './vscode.service';
 

@@ -290,6 +290,21 @@ describe('NuGetConfigLoader', () => {
     ]);
   });
 
+  it('ignores package source entries with an empty value attribute', async () => {
+    await writeConfig(
+      path.join(appDataFolder, 'NuGet', 'NuGet.Config'),
+      `<configuration><packageSources><add key="empty" value="" /><add key="valid" value="https://valid.example/index.json" /></packageSources></configuration>`
+    );
+    const projectFilePath = path.join(projectFolder, 'project.csproj');
+    await fs.promises.writeFile(projectFilePath, '');
+
+    const loader = new NuGetConfigLoader({ APPDATA: appDataFolder });
+
+    await expect(loader.loadAsync(projectFilePath)).resolves.toEqual([
+      { name: 'valid', url: 'https://valid.example/index.json', authorizationHeader: undefined },
+    ]);
+  });
+
   async function writeConfig(filePath: string, content: string): Promise<void> {
     await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
     await fs.promises.writeFile(filePath, content);

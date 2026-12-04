@@ -73,18 +73,22 @@ function sanitize(value: string): string {
     .replace(/(https?:\/\/[^\s"'<>]+)/gi, (match) => sanitizeUrl(match));
 }
 
+const SENSITIVE_URL_PARAM_KEYS = 'token|password|secret|api[_-]?key|key|auth|credential|signature';
+const SENSITIVE_URL_PARAM_KEY_PATTERN = new RegExp(`(${SENSITIVE_URL_PARAM_KEYS})`, 'i');
+const SENSITIVE_URL_PARAM_PAIR_PATTERN = new RegExp(`(${SENSITIVE_URL_PARAM_KEYS})=([^&]+)`, 'gi');
+
 export function sanitizeUrl(value: string): string {
   try {
     const url = new URL(value);
     url.username = '';
     url.password = '';
     for (const key of url.searchParams.keys()) {
-      if (/(token|password|secret|api[_-]?key|key|auth|credential|signature)/i.test(key)) {
+      if (SENSITIVE_URL_PARAM_KEY_PATTERN.test(key)) {
         url.searchParams.set(key, '[redacted]');
       }
     }
     return url.toString();
   } catch {
-    return value.replace(/(token|password|secret|api[_-]?key|key|auth|credential|signature)=([^&]+)/gi, '$1=[redacted]');
+    return value.replace(SENSITIVE_URL_PARAM_PAIR_PATTERN, '$1=[redacted]');
   }
 }

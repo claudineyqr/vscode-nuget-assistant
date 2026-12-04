@@ -1,9 +1,15 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { disposeAll, findCentralPackagesFile, normalizePathForComparison, walkAncestors } from './fs-utils';
+import { disposeAll } from './disposables';
+import {
+  findCentralPackagesFile,
+  isCentralPackageManagementEnabled,
+  normalizePathForComparison,
+  walkAncestors,
+} from './fs-utils';
 
-describe('fs-utils', () => {
+describe('fs-utils & disposables', () => {
   let tempDir: string;
 
   beforeEach(() => {
@@ -24,20 +30,19 @@ describe('fs-utils', () => {
     expect(rootToLeaf).toEqual([...leafToRoot].reverse());
   });
 
-  it('finds the nearest Directory.Packages.props with central package settings', () => {
+  it('finds the nearest Directory.Packages.props and detects central package management', () => {
     const projectDir = path.join(tempDir, 'src', 'App');
     fs.mkdirSync(projectDir, { recursive: true });
     const propsPath = path.join(tempDir, 'Directory.Packages.props');
-    fs.writeFileSync(
-      propsPath,
-      '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>',
-      'utf8'
-    );
+    const content = '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>';
+    fs.writeFileSync(propsPath, content, 'utf8');
 
+    expect(isCentralPackageManagementEnabled(content)).toBe(true);
+    expect(isCentralPackageManagementEnabled('<Project />')).toBe(false);
     expect(findCentralPackagesFile(projectDir)).toBe(propsPath);
   });
 
-  it('normalizes paths consistently and disposes all items', () => {
+  it('normalizes paths consistently and disposes all items via Disposable.from', () => {
     const resolved = normalizePathForComparison(path.join(tempDir, '.', 'file.csproj'));
     expect(resolved).toBe(
       process.platform === 'win32'

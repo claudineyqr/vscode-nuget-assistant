@@ -12,7 +12,7 @@ import * as https from 'node:https';
 import * as vscode from 'vscode';
 import { sanitizeUrl } from '../../shared/utils/error-message';
 import { ExtensionLogger, LoggingLevel } from './extension-logger';
-import { ActiveNuGetRequest, NuGetHttpClient } from './nuget-http-client';
+import { NuGetHttpClient } from './nuget-http-client';
 
 describe('NuGetHttpClient', () => {
   const getConfigurationDescriptor = Object.getOwnPropertyDescriptor(vscode.workspace, 'getConfiguration');
@@ -85,7 +85,7 @@ describe('NuGetHttpClient', () => {
     }
   });
 
-  it('destroys every active connection and marks in-flight requests cancelled on cancelAll', async () => {
+  it('aborts in-flight requests and destroys active connections on cancelAll', async () => {
     const client = new NuGetHttpClient(makeLogger());
     const destroy = jest.fn();
     let resolveDns: ((value: unknown) => void) | undefined;
@@ -179,13 +179,12 @@ describe('NuGetHttpClient', () => {
 
   it('blocks credentialed HTTP requests before DNS or transport access by default', async () => {
     const client = new NuGetHttpClient(makeLogger());
-    const activeRequest: ActiveNuGetRequest = { cancelled: false, connections: new Set() };
 
     await expect(client.requestText(
       new URL('http://packages.example/query'),
       new URL('http://packages.example/index.json'),
       {},
-      activeRequest,
+      new AbortController().signal,
       'Basic secret'
     )).rejects.toThrow('HTTP requests with NuGet source credentials are disabled');
 
@@ -201,17 +200,19 @@ describe('NuGetHttpClient', () => {
       new URL('https://metadata.example.test/service-index.json'),
       new URL(sourceUrl),
       {},
-      { cancelled: false, connections: new Set() }
+      new AbortController().signal
     )).rejects.toThrow('local or private network address');
 
     expect(httpsRequest).not.toHaveBeenCalled();
   });
 
-  it('stops cancelled requests and redirect chains beyond the allowed limit', async () => {
+  it('stops aborted requests and redirect chains beyond the allowed limit', async () => {
     const client = new NuGetHttpClient(makeLogger());
     const url = new URL('https://packages.example/query');
+    const aborted = new AbortController();
+    aborted.abort();
 
-    await expect(client.requestText(url, new URL(sourceUrl), {}, { cancelled: true, connections: new Set() }))
+    await expect(client.requestText(url, new URL(sourceUrl), {}, aborted.signal))
       .rejects.toThrow('request cancelled');
 
     mockResponseSequence(httpsRequest, Array.from({ length: 6 }, (_, index) => ({
@@ -221,13 +222,12 @@ describe('NuGetHttpClient', () => {
       body: '',
     })));
 
-    await expect(client.requestText(url, new URL(sourceUrl), {}, { cancelled: false, connections: new Set() }))
+    await expect(client.requestText(url, new URL(sourceUrl), {}, new AbortController().signal))
       .rejects.toThrow('Too many redirects');
   });
 
   it('drops source authorization after a redirect to another origin', async () => {
     const client = new NuGetHttpClient(makeLogger());
-    const activeRequest: ActiveNuGetRequest = { cancelled: false, connections: new Set() };
     mockResponseSequence(httpsRequest, [
       { statusCode: 302, statusMessage: 'Found', headers: { location: 'https://cdn.example.test/package.json' }, body: '' },
       { statusCode: 200, statusMessage: 'OK', headers: {}, body: '{"versions":[]}' },
@@ -237,7 +237,7 @@ describe('NuGetHttpClient', () => {
       new URL('https://packages.example/query'),
       new URL('https://packages.example/index.json'),
       { accept: 'application/json', authorization: 'webview supplied value', 'x-ignore': 'value' },
-      activeRequest,
+      new AbortController().signal,
       'Basic configured-secret'
     );
 
@@ -253,7 +253,6 @@ describe('NuGetHttpClient', () => {
       'accept-encoding': 'gzip',
     });
     expect(dnsLookup).toHaveBeenCalledTimes(2);
-    expect(activeRequest.connections.size).toBe(0);
   });
 
   it('redacts URL credentials and sensitive query parameters via shared sanitizeUrl', () => {

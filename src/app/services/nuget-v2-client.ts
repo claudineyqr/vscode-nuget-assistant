@@ -4,6 +4,12 @@ import { formatErrorMessage } from '../../shared/utils/error-message';
 import { NuGetDataParsingError } from '../../shared/utils/nuget-data-parsing-error';
 import { CatalogEntry, createCatalogEntry } from '../models/package-meta';
 import { PackageRowModel } from '../models/package-row-model';
+import {
+  catalogEntriesToPackageRow,
+  filterAndSortPackageRows,
+  isPrereleaseVersion,
+  trimTrailingSlashes,
+} from './nuget-feed.utils';
 import { VersionService } from './version.service';
 
 export type TextRequester = (
@@ -23,50 +29,6 @@ type V2FeedPage = { entries: CatalogEntry[]; nextUrl?: string };
 const V2_ACCEPT_HEADER =
   'application/atom+xml, application/atomsvc+xml, application/xml;q=0.9, application/json;q=0.8, */*;q=0.5';
 const SEMVER_LEVEL = '2.0.0';
-
-export function trimTrailingSlashes(value: string): string {
-  return value.replace(/\/+$/, '');
-}
-
-export function isPrereleaseVersion(version: string): boolean {
-  return version.split('+')[0].includes('-');
-}
-
-export function catalogEntriesToPackageRow(
-  catalogEntries: CatalogEntry[] | null,
-  packageId: string,
-  sourceUrl: string
-): PackageRowModel | null {
-  if (!catalogEntries?.length) {
-    return null;
-  }
-  const latest = catalogEntries[0];
-  return {
-    id: packageId,
-    version: latest.version,
-    description: latest.description,
-    authors: latest.authors,
-    iconUrl: latest.iconUrl,
-    verified: false,
-    isInstalled: false,
-    installedVersion: '',
-    isOutdated: false,
-    sourceUrl,
-    versions: catalogEntries,
-  };
-}
-
-export function filterAndSortPackageRows(packageRowResults: (PackageRowModel | null)[], query: string): PackageRowModel[] {
-  const trimmedQuery = query.trim().toLowerCase();
-  return packageRowResults
-    .filter((result): result is PackageRowModel =>
-      result !== null &&
-      (!trimmedQuery ||
-        result.id.toLowerCase().includes(trimmedQuery) ||
-        (result.description ?? '').toLowerCase().includes(trimmedQuery))
-    )
-    .sort((left, right) => left.id.localeCompare(right.id));
-}
 
 export class NuGetV2Client {
   public constructor(

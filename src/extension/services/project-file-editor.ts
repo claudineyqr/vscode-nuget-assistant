@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { findCentralPackagesFile } from './fs-utils';
+import { findCentralPackagesFile, isCentralPackageManagementEnabled } from './fs-utils';
 
 interface FileSnapshot {
   path: string;
@@ -109,7 +109,7 @@ function usesCentralPackageManagement(centralContent: string | undefined, packag
   if (centralContent === undefined) {
     return false;
   }
-  return /<ManagePackageVersionsCentrally\b[^>]*>\s*true\s*<\/ManagePackageVersionsCentrally>/i.test(centralContent) ||
+  return isCentralPackageManagementEnabled(centralContent) ||
     findReferences(centralContent, 'PackageVersion', packageId).length > 0;
 }
 

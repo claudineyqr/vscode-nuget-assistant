@@ -5,7 +5,7 @@ import { PackageSource } from '../../shared/models/package-source';
 import { InstallMessage, InstallPackagesMessage, NuGetHttpRequestMessage, UninstallMessage } from '../../shared/models/ui-message';
 import { formatErrorMessage } from '../../shared/utils/error-message';
 import { ExtensionLogger } from './extension-logger';
-import { disposeAll } from './fs-utils';
+import { disposeAll } from './disposables';
 import { localize } from './localization';
 import NuGetConfigLoader from './nuget-config-loader';
 import { NuGetHttpClient } from './nuget-http-client';

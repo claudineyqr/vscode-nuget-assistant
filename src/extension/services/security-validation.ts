@@ -70,6 +70,18 @@ export function parseHttpUrl(value: unknown): URL | undefined {
   }
 }
 
+export function parseRedirectUrl(location: string, baseUrl: URL): URL | undefined {
+  try {
+    const redirectUrl = new URL(location, baseUrl);
+    if ((redirectUrl.protocol !== 'http:' && redirectUrl.protocol !== 'https:') || redirectUrl.username || redirectUrl.password) {
+      return undefined;
+    }
+    return redirectUrl;
+  } catch {
+    return undefined;
+  }
+}
+
 export function isValidRequestHeaders(value: unknown): value is Record<string, string> {
   if (!isRecord(value) || Object.keys(value).length > 8) {
     return false;
@@ -116,7 +128,7 @@ export function isPrivateNetworkAddress(address: string): boolean {
   if (!net.isIP(address) || !ipaddr.isValid(address)) {
     return true;
   }
-  return ipaddr.parse(address).range() !== 'unicast';
+  return ipaddr.process(address).range() !== 'unicast';
 }
 
 export function selectRequestAddress(addresses: ResolvedNetworkAddress[], sameOriginAsSource: boolean): ResolvedNetworkAddress | undefined {

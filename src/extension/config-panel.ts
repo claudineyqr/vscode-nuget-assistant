@@ -1,6 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { disposeAll } from './services/fs-utils';
+import { disposeAll } from './services/disposables';
 import NuGetConfigMessageHandler from './services/nuget-config-message-handler';
 import { getWebviewHtml } from './webview-html';
 

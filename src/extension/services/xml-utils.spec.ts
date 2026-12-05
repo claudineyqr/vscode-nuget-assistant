@@ -32,6 +32,14 @@ describe('xml-utils', () => {
     expect(serialized).toContain('key="nuget.org"');
   });
 
+  it('parses XML files that start with a UTF-8 BOM', () => {
+    const xml = '\uFEFF<?xml version="1.0" encoding="utf-8"?>\n<configuration><packageSources /></configuration>\n';
+    const doc = parseXmlStrict(xml);
+
+    expect(doc.documentElement.tagName).toBe('configuration');
+    expect(findDirectChildElement(doc.documentElement, 'packageSources')).toBeDefined();
+  });
+
   it('throws on malformed XML', () => {
     expect(() => parseXmlStrict('<configuration><packageSources>')).toThrow();
     expect(() => parseXmlStrict('not xml')).toThrow();

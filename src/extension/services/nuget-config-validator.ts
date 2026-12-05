@@ -1,15 +1,11 @@
-import {
-  NuGetConfigCredentialAction,
-  NuGetConfigSourceCredentialsUpdate,
-  NuGetConfigSourceUpdate,
-} from '../../shared/models/nuget-config';
+import { z } from 'zod';
+import { NuGetConfigSourceCredentialsUpdate, NuGetConfigSourceUpdate } from '../../shared/models/nuget-config';
 import {
   isValidNuGetConfigCredentialValue,
   isValidNuGetConfigSourceName,
   isValidNuGetConfigSourceUrl,
 } from '../../shared/utils/nuget-config-validation';
 import { localize } from './localization';
-import { isRecord } from './security-validation';
 import { normalizeSourceName } from './xml-utils';
 
 export interface ExistingConfigContext {
@@ -17,53 +13,56 @@ export interface ExistingConfigContext {
   existingPasswordSources: Set<string>;
 }
 
+const rawCredentialsSchema = z.object({
+  action: z.enum(['keep', 'replace', 'remove']),
+  username: z.unknown().optional(),
+  password: z.unknown().optional(),
+});
+
+const rawSourceUpdateSchema = z.object({
+  name: z.unknown(),
+  url: z.unknown(),
+  enabled: z.boolean(),
+  originalName: z.unknown().optional(),
+  credentials: rawCredentialsSchema.optional(),
+});
+
+const rawUpdatesArraySchema = z.array(rawSourceUpdateSchema).max(500);
+
 export function validateNuGetConfigUpdates(
   updates: unknown,
   context: ExistingConfigContext
 ): NuGetConfigSourceUpdate[] {
-  if (!Array.isArray(updates) || updates.length > 500) {
+  const parsed = rawUpdatesArraySchema.safeParse(updates);
+  if (!parsed.success) {
     throw new Error(localize('error.nugetConfigInvalidData'));
   }
 
   const seenNames = new Set<string>();
-  return updates.map((value) => validateSourceUpdate(value, context, seenNames));
+  return parsed.data.map((item) => {
+    const name = readTrimmedString(item.name);
+    const url = readTrimmedString(item.url);
+    if (!isValidNuGetConfigSourceName(name)) {
+      throw new Error(localize('error.nugetConfigSourceName', name));
+    }
+    if (!isValidNuGetConfigSourceUrl(url)) {
+      throw new Error(localize('error.nugetConfigSourceUrl', name));
+    }
+
+    const normalizedName = normalizeSourceName(name);
+    if (seenNames.has(normalizedName)) {
+      throw new Error(localize('error.nugetConfigDuplicateSource', name));
+    }
+    seenNames.add(normalizedName);
+
+    const originalName = validateOriginalName(item.originalName, context.existingSourceNames);
+    const credentials = validateCredentials(item.credentials, name, originalName, normalizedName, context.existingPasswordSources);
+
+    return { name, url, enabled: item.enabled, originalName, credentials };
+  });
 }
 
-function validateSourceUpdate(
-  value: unknown,
-  context: ExistingConfigContext,
-  seenNames: Set<string>
-): NuGetConfigSourceUpdate {
-  if (!isRecord(value)) {
-    throw new Error(localize('error.nugetConfigInvalidData'));
-  }
-
-  const name = readTrimmedString(value['name']);
-  const url = readTrimmedString(value['url']);
-  const enabled = value['enabled'];
-  if (!isValidNuGetConfigSourceName(name)) {
-    throw new Error(localize('error.nugetConfigSourceName', name));
-  }
-  if (!isValidNuGetConfigSourceUrl(url)) {
-    throw new Error(localize('error.nugetConfigSourceUrl', name));
-  }
-  if (typeof enabled !== 'boolean') {
-    throw new Error(localize('error.nugetConfigInvalidData'));
-  }
-
-  const normalizedName = normalizeSourceName(name);
-  if (seenNames.has(normalizedName)) {
-    throw new Error(localize('error.nugetConfigDuplicateSource', name));
-  }
-  seenNames.add(normalizedName);
-
-  const originalName = validateOriginalSourceName(value['originalName'], context.existingSourceNames);
-  const credentials = validateSourceCredentials(value['credentials'], name, originalName, normalizedName, context.existingPasswordSources);
-
-  return { name, url, enabled, originalName, credentials };
-}
-
-function validateOriginalSourceName(value: unknown, existingSourceNames: Set<string>): string | undefined {
+function validateOriginalName(value: unknown, existingSourceNames: Set<string>): string | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -77,44 +76,31 @@ function validateOriginalSourceName(value: unknown, existingSourceNames: Set<str
   return candidate;
 }
 
-function validateSourceCredentials(
-  credentialsValue: unknown,
+function validateCredentials(
+  raw: z.infer<typeof rawCredentialsSchema> | undefined,
   name: string,
   originalName: string | undefined,
   normalizedName: string,
   existingPasswordSources: Set<string>
 ): NuGetConfigSourceCredentialsUpdate | undefined {
-  if (credentialsValue === undefined) {
+  if (raw === undefined) {
     return undefined;
   }
-  if (!isRecord(credentialsValue)) {
-    throw new Error(localize('error.nugetConfigInvalidData'));
-  }
-
-  const action = credentialsValue['action'];
-  if (!isCredentialAction(action)) {
-    throw new Error(localize('error.nugetConfigInvalidData'));
-  }
-
-  const usernameValue = credentialsValue['username'];
-  const passwordValue = credentialsValue['password'];
   if (
-    (usernameValue !== undefined && !isValidNuGetConfigCredentialValue(usernameValue)) ||
-    (passwordValue !== undefined && !isValidNuGetConfigCredentialValue(passwordValue))
+    (raw.username !== undefined && !isValidNuGetConfigCredentialValue(raw.username)) ||
+    (raw.password !== undefined && !isValidNuGetConfigCredentialValue(raw.password))
   ) {
     throw new Error(localize('error.nugetConfigCredentials', name));
   }
-
-  if (action !== 'replace') {
-    return { action };
+  if (raw.action !== 'replace') {
+    return { action: raw.action };
   }
 
-  const username = readTrimmedString(usernameValue);
+  const username = readTrimmedString(raw.username);
   if (!username) {
     throw new Error(localize('error.nugetConfigCredentials', name));
   }
-
-  const password = typeof passwordValue === 'string' && passwordValue.length > 0 ? passwordValue : undefined;
+  const password = typeof raw.password === 'string' && raw.password.length > 0 ? raw.password : undefined;
   const hasExistingPassword =
     existingPasswordSources.has(normalizeSourceName(originalName ?? name)) ||
     existingPasswordSources.has(normalizedName);
@@ -123,10 +109,6 @@ function validateSourceCredentials(
   }
 
   return { action: 'replace', username, password };
-}
-
-function isCredentialAction(value: unknown): value is NuGetConfigCredentialAction {
-  return value === 'keep' || value === 'replace' || value === 'remove';
 }
 
 function readTrimmedString(value: unknown): string {

@@ -81,7 +81,8 @@ export default class NuGetConfigLoader {
       exists: userConfigPath !== undefined,
     });
 
-    for (const configPath of await this.findConfigFilesAsync(path.join(userNuGetFolder, 'config'))) {
+    const additionalConfigs = await this.findConfigFilesAsync(path.join(userNuGetFolder, 'config'));
+    for (const configPath of additionalConfigs) {
       candidates.push({ path: configPath, kind: 'additional', exists: true });
     }
 

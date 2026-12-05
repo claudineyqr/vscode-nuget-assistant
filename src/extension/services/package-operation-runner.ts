@@ -11,17 +11,10 @@ import { ExtensionLogger } from './extension-logger';
 import { localize } from './localization';
 import { ProjectFileEditor } from './project-file-editor';
 import { findFailedPackageIds } from './restore-diagnostics';
-import { isRecord, isValidPackageId, isValidPackageVersion, parseHttpUrl } from './security-validation';
-import { TaskManager, type TaskPreparation } from './task-manager';
+import { installMessageSchema, uninstallMessageSchema } from './security-validation';
+import { TaskManager } from './task-manager';
 
 type ShellArg = string | { value: string; quoting: vscode.ShellQuoting };
-
-interface BatchRestoreContext {
-  projectPath: string;
-  packages: InstallMessage[];
-  packageIds: string[];
-  logDirectory: string;
-}
 
 export class PackageOperationRunner {
   private readonly taskName = 'nuget-assistant';
@@ -33,20 +26,21 @@ export class PackageOperationRunner {
     private readonly resolveProjectPaths: (message: UninstallMessage) => string[]
   ) {}
 
-  public addPackage(message: InstallMessage, configuredSources: PackageSource[]): void {
-    if (!isValidInstallMessage(message, configuredSources)) {
+  public addPackage(message: unknown, configuredSources: PackageSource[]): void {
+    const parsed = parseValidInstallMessage(message, configuredSources);
+    if (!parsed) {
       return;
     }
-    const projectPaths = this.resolveProjectPaths(message);
+    const projectPaths = this.resolveProjectPaths(parsed);
     if (!projectPaths.length) {
       return;
     }
-    const action = message.operation ?? 'install';
+    const action = parsed.operation ?? 'install';
     for (const projectPath of projectPaths) {
       if (this.canEditProjectFile(projectPath)) {
-        this.enqueueSingleProjectFileEdit(projectPath, message.packageId, message.packageVersion, action);
+        this.enqueueSingleProjectFileEdit(projectPath, parsed.packageId, parsed.packageVersion, action);
       } else {
-        this.enqueueDotnetAdd(projectPath, message, action);
+        this.enqueueDotnetAdd(projectPath, parsed, action);
       }
     }
   }
@@ -56,35 +50,29 @@ export class PackageOperationRunner {
       return;
     }
     if (this.getPackageExecutionMode() !== ExecutionMode.ProjectFile) {
-      for (const packageMessage of message.packages) {
-        if (isRecord(packageMessage)) {
-          this.addPackage(packageMessage, configuredSources);
-        }
+      for (const item of message.packages) {
+        this.addPackage(item, configuredSources);
       }
       return;
     }
 
     const batches = new Map<string, InstallMessage[]>();
     for (const raw of message.packages) {
-      if (!isRecord(raw)) {
+      const parsed = parseValidInstallMessage(raw, configuredSources);
+      if (!parsed) {
         continue;
       }
-      const installMessage = raw as unknown as InstallMessage;
-      if (!isValidInstallMessage(installMessage, configuredSources)) {
+      if (parsed.operation !== 'update') {
+        this.addPackage(parsed, configuredSources);
         continue;
       }
-      if (installMessage.operation !== 'update') {
-        this.addPackage(installMessage, configuredSources);
-        continue;
-      }
-
-      for (const projectPath of this.resolveProjectPaths(installMessage)) {
+      for (const projectPath of this.resolveProjectPaths(parsed)) {
         if (path.extname(projectPath).toLowerCase() !== '.csproj') {
-          this.addPackage({ ...installMessage, projectPaths: [projectPath] }, configuredSources);
+          this.addPackage({ ...parsed, projectPaths: [projectPath] }, configuredSources);
           continue;
         }
         const updates = batches.get(projectPath) ?? [];
-        updates.push({ ...installMessage, projectPaths: [projectPath] });
+        updates.push({ ...parsed, projectPaths: [projectPath] });
         batches.set(projectPath, updates);
       }
     }
@@ -92,22 +80,29 @@ export class PackageOperationRunner {
     batches.forEach((updates, projectPath) => this.enqueueBatchProjectFileUpdate(projectPath, updates));
   }
 
-  public removePackage(message: UninstallMessage): void {
-    if (!isValidPackageId(message.packageId)) {
+  public removePackage(message: unknown): void {
+    const parsed = uninstallMessageSchema.safeParse(message);
+    if (!parsed.success) {
       return;
     }
-    const projectPaths = this.resolveProjectPaths(message);
+    const uninstallMessage: UninstallMessage = {
+      command: 'remove-package',
+      projectName: parsed.data.projectName ?? '',
+      packageId: parsed.data.packageId,
+      projectPaths: parsed.data.projectPaths,
+    };
+    const projectPaths = this.resolveProjectPaths(uninstallMessage);
     if (!projectPaths.length) {
       return;
     }
     for (const projectPath of projectPaths) {
       if (this.canEditProjectFile(projectPath)) {
-        this.enqueueSingleProjectFileEdit(projectPath, message.packageId, undefined, 'remove');
+        this.enqueueSingleProjectFileEdit(projectPath, uninstallMessage.packageId, undefined, 'remove');
       } else {
-        this.taskManager.executeTask(
-          this.createTask('remove', ['remove', strongQuote(projectPath), 'package', strongQuote(message.packageId)]),
-          { action: 'remove', packageId: message.packageId }
-        );
+        const task = this.createTask('remove', ['remove', strongQuote(projectPath), 'package', strongQuote(uninstallMessage.packageId)]);
+        this.taskManager.enqueue({ action: 'remove', packageId: uninstallMessage.packageId }, async (runTask) => {
+          await runTask(task);
+        });
       }
     }
   }
@@ -144,7 +139,7 @@ export class PackageOperationRunner {
   }
 
   private enqueueDotnetAdd(projectPath: string, message: InstallMessage, action: PackageOperationStatus['action']): void {
-    const args: ShellArg[] = [
+    const task = this.createTask('add', [
       'add',
       strongQuote(projectPath),
       'package',
@@ -154,8 +149,10 @@ export class PackageOperationRunner {
       '-s',
       strongQuote(message.packageSourceUrl),
       '--interactive',
-    ];
-    this.taskManager.executeTask(this.createTask('add', args), { action, packageId: message.packageId });
+    ]);
+    this.taskManager.enqueue({ action, packageId: message.packageId }, async (runTask) => {
+      await runTask(task);
+    });
   }
 
   private enqueueSingleProjectFileEdit(
@@ -164,148 +161,111 @@ export class PackageOperationRunner {
     version: string | undefined,
     action: PackageOperationStatus['action']
   ): void {
-    this.taskManager.executeTask(() => {
+    this.taskManager.enqueue({ action, packageId }, async (runTask) => {
       const rollback = this.projectFileEditor.apply(projectPath, packageId, version);
-      return Promise.resolve({
-        task: this.createTask('restore', ['restore', strongQuote(projectPath)]),
-        onProcessEnd: (exitCode) => {
-          if (exitCode === 0) {
-            return;
-          }
-          let rollbackError: string | undefined;
-          try {
-            rollback();
-          } catch (error) {
-            rollbackError = formatErrorMessage(error);
-            this.logger.logError(`Rollback failed for ${packageId} in ${projectPath}: ${rollbackError}`);
-          }
-          if (exitCode !== undefined) {
-            vscode.window.showErrorMessage(
-              rollbackError
-                ? localize('error.restoreRollbackFailed', packageId, rollbackError)
-                : localize('error.restorePackageOperation', packageId, localize('error.restoreExitCode', exitCode))
-            );
-          }
-        },
-      });
-    }, { action, packageId });
+      let exitCode: number | undefined;
+      try {
+        exitCode = await runTask(this.createTask('restore', ['restore', strongQuote(projectPath)]));
+      } catch (error) {
+        this.rollbackSingle(rollback, projectPath, packageId, undefined);
+        throw error;
+      }
+      if (exitCode !== 0) {
+        this.rollbackSingle(rollback, projectPath, packageId, exitCode);
+      }
+    });
+  }
+
+  private rollbackSingle(rollback: () => void, projectPath: string, packageId: string, exitCode: number | undefined): void {
+    let rollbackError: string | undefined;
+    try {
+      rollback();
+    } catch (error) {
+      rollbackError = formatErrorMessage(error);
+      this.logger.logError(`Rollback failed for ${packageId} in ${projectPath}: ${rollbackError}`);
+    }
+    if (exitCode !== undefined) {
+      vscode.window.showErrorMessage(
+        rollbackError
+          ? localize('error.restoreRollbackFailed', packageId, rollbackError)
+          : localize('error.restorePackageOperation', packageId, localize('error.restoreExitCode', exitCode))
+      );
+    }
   }
 
   private enqueueBatchProjectFileUpdate(projectPath: string, packages: InstallMessage[]): void {
     const packageIds = packages.map((item) => item.packageId);
-    this.taskManager.executeTask(
-      () => {
-        const context: BatchRestoreContext = {
-          projectPath,
-          packages,
-          packageIds,
-          logDirectory: fs.mkdtempSync(path.join(os.tmpdir(), 'nuget-assistant-restore-')),
-        };
+    this.taskManager.enqueue(
+      { action: 'update', packageId: packageIds[0], packageCount: packageIds.length },
+      async (runTask) => {
+        const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nuget-assistant-restore-'));
         let rollback: (() => void) | undefined;
         try {
-          rollback = this.projectFileEditor.applyMany(
-            projectPath,
-            packages.map(({ packageId, packageVersion }) => ({ packageId, version: packageVersion }))
-          );
-          return Promise.resolve(this.createBatchRestorePreparation(context, rollback, 1));
+          rollback = this.applyBatch(projectPath, packages);
+          const firstLog = path.join(logDir, 'restore-1.log');
+          const exitCode = await runTask(this.createMsBuildRestoreTask(projectPath, firstLog));
+          if (exitCode === 0) {
+            return;
+          }
+          if (exitCode === undefined) {
+            this.tryRollbackBatch(rollback, packageIds);
+            return;
+          }
+
+          const failedIds = findFailedPackageIds(this.readRestoreDiagnostics(firstLog), packageIds);
+          if (failedIds.length === 0 || failedIds.length === packageIds.length) {
+            this.reportBatchRollbackFailure(rollback, packageIds, exitCode);
+            return;
+          }
+          if (!this.tryRollbackBatch(rollback, packageIds)) {
+            return;
+          }
+          rollback = undefined;
+
+          const remaining = packages.filter((item) => !failedIds.includes(item.packageId));
+          let retryRollback: (() => void) | undefined;
+          try {
+            retryRollback = this.applyBatch(projectPath, remaining);
+          } catch (error) {
+            vscode.window.showErrorMessage(
+              localize('error.restoreBatchOperation', packageIds.join(', '), formatErrorMessage(error))
+            );
+            return;
+          }
+          if (!retryRollback) {
+            vscode.window.showErrorMessage(
+              localize('error.restoreBatchOperation', packageIds.join(', '), localize('error.restoreExitCode', exitCode))
+            );
+            return;
+          }
+          rollback = retryRollback;
+          const retryExit = await runTask(this.createMsBuildRestoreTask(projectPath, path.join(logDir, 'restore-2.log')));
+          if (retryExit === 0) {
+            vscode.window.showErrorMessage(
+              localize('error.restoreBatchSelectiveRollback', failedIds.join(', '), localize('error.restoreExitCode', exitCode))
+            );
+          } else if (retryExit === undefined) {
+            this.tryRollbackBatch(retryRollback, packageIds);
+          } else {
+            this.reportBatchRollbackFailure(retryRollback, packageIds, retryExit);
+          }
         } catch (error) {
           if (rollback) {
             this.tryRollbackBatch(rollback, packageIds);
           }
-          this.removeRestoreLogs(context.logDirectory, []);
           throw error;
+        } finally {
+          fs.rmSync(logDir, { recursive: true, force: true });
         }
-      },
-      { action: 'update', packageId: packageIds[0], packageCount: packageIds.length }
+      }
     );
   }
 
-  private createBatchRestorePreparation(
-    context: BatchRestoreContext,
-    rollback: () => void,
-    attempt: number
-  ): TaskPreparation {
-    const logPath = path.join(context.logDirectory, `restore-${attempt}.log`);
-    return {
-      task: this.createMsBuildRestoreTask(context.projectPath, logPath),
-      onProcessEnd: (exitCode): TaskPreparation | void => {
-        if (exitCode === 0) {
-          this.removeRestoreLogs(context.logDirectory, [logPath]);
-          return;
-        }
-        if (exitCode === undefined) {
-          this.tryRollbackBatch(rollback, context.packageIds);
-          this.removeRestoreLogs(context.logDirectory, [logPath]);
-          return;
-        }
-
-        const failedIds = findFailedPackageIds(this.readRestoreDiagnostics(logPath), context.packageIds);
-        if (failedIds.length > 0 && failedIds.length < context.packageIds.length) {
-          return this.prepareSelectiveRetry(context, failedIds, rollback, exitCode, logPath, attempt + 1);
-        }
-        this.reportBatchRollbackFailure(rollback, context.packageIds, exitCode, context.logDirectory, [logPath]);
-      },
-    };
-  }
-
-  private prepareSelectiveRetry(
-    context: BatchRestoreContext,
-    failedPackageIds: string[],
-    rollback: () => void,
-    originalExitCode: number,
-    firstLogPath: string,
-    retryAttempt: number
-  ): TaskPreparation | void {
-    const { projectPath, packages, packageIds, logDirectory } = context;
-    if (!this.tryRollbackBatch(rollback, packageIds)) {
-      this.removeRestoreLogs(logDirectory, [firstLogPath]);
-      return;
-    }
-
-    const remaining = packages.filter((item) => !failedPackageIds.includes(item.packageId));
-    let retryRollback: (() => void) | undefined;
-    try {
-      retryRollback = this.projectFileEditor.applyMany(
-        projectPath,
-        remaining.map(({ packageId, packageVersion }) => ({ packageId, version: packageVersion }))
-      );
-    } catch (error) {
-      this.removeRestoreLogs(logDirectory, [firstLogPath]);
-      vscode.window.showErrorMessage(localize('error.restoreBatchOperation', packageIds.join(', '), formatErrorMessage(error)));
-      return;
-    }
-
-    if (!retryRollback) {
-      this.removeRestoreLogs(logDirectory, [firstLogPath]);
-      vscode.window.showErrorMessage(
-        localize('error.restoreBatchOperation', packageIds.join(', '), localize('error.restoreExitCode', originalExitCode))
-      );
-      return;
-    }
-
-    const retryLogPath = path.join(logDirectory, `restore-${retryAttempt}.log`);
-    try {
-      return {
-        task: this.createMsBuildRestoreTask(projectPath, retryLogPath),
-        onProcessEnd: (retryExitCode) => {
-          this.removeRestoreLogs(logDirectory, [firstLogPath, retryLogPath]);
-          if (retryExitCode === 0) {
-            vscode.window.showErrorMessage(
-              localize('error.restoreBatchSelectiveRollback', failedPackageIds.join(', '), localize('error.restoreExitCode', originalExitCode))
-            );
-            return;
-          }
-          if (retryExitCode === undefined) {
-            this.tryRollbackBatch(retryRollback, packageIds);
-            return;
-          }
-          this.reportBatchRollbackFailure(retryRollback, packageIds, retryExitCode);
-        },
-      };
-    } catch (error) {
-      this.logger.logHandledError(`Could not prepare the restore retry for ${projectPath}: ${formatErrorMessage(error)}`, error);
-      this.reportBatchRollbackFailure(retryRollback, packageIds, originalExitCode, logDirectory, [firstLogPath, retryLogPath]);
-    }
+  private applyBatch(projectPath: string, packages: InstallMessage[]): () => void {
+    return this.projectFileEditor.applyMany(
+      projectPath,
+      packages.map(({ packageId, packageVersion }) => ({ packageId, version: packageVersion }))
+    );
   }
 
   private createMsBuildRestoreTask(projectPath: string, logPath: string): vscode.Task {
@@ -338,46 +298,32 @@ export class PackageOperationRunner {
     }
   }
 
-  private reportBatchRollbackFailure(
-    rollback: () => void,
-    packageIds: string[],
-    exitCode: number,
-    logDirectory?: string,
-    logPaths: string[] = []
-  ): void {
+  private reportBatchRollbackFailure(rollback: () => void, packageIds: string[], exitCode: number): void {
     if (this.tryRollbackBatch(rollback, packageIds)) {
       vscode.window.showErrorMessage(
         localize('error.restoreBatchOperation', packageIds.join(', '), localize('error.restoreExitCode', exitCode))
       );
     }
-    if (logDirectory) {
-      this.removeRestoreLogs(logDirectory, logPaths);
-    }
-  }
-
-  private removeRestoreLogs(logDirectory: string, logPaths: string[]): void {
-    for (const logPath of logPaths) {
-      try {
-        fs.rmSync(logPath, { force: true });
-      } catch (error) {
-        this.logger.logError(`Could not remove restore log ${logPath}: ${formatErrorMessage(error)}`);
-      }
-    }
-    try {
-      fs.rmdirSync(logDirectory);
-    } catch {
-      // Directory can remain temporarily while a retry log is still present.
-    }
   }
 }
 
-function isValidInstallMessage(message: InstallMessage, configuredSources: PackageSource[]): boolean {
-  return (
-    isValidPackageId(message.packageId) &&
-    isValidPackageVersion(message.packageVersion) &&
-    configuredSources.some((candidate) => candidate.url === message.packageSourceUrl) &&
-    parseHttpUrl(message.packageSourceUrl) !== undefined
-  );
+function parseValidInstallMessage(message: unknown, configuredSources: PackageSource[]): InstallMessage | undefined {
+  const parsed = installMessageSchema.safeParse(message);
+  if (!parsed.success) {
+    return undefined;
+  }
+  if (!configuredSources.some((candidate) => candidate.url === parsed.data.packageSourceUrl)) {
+    return undefined;
+  }
+  return {
+    command: 'add-package',
+    projectName: parsed.data.projectName ?? '',
+    packageId: parsed.data.packageId,
+    packageVersion: parsed.data.packageVersion,
+    packageSourceUrl: parsed.data.packageSourceUrl,
+    projectPaths: parsed.data.projectPaths,
+    operation: parsed.data.operation ?? 'install',
+  };
 }
 
 function strongQuote(value: string): { value: string; quoting: vscode.ShellQuoting } {

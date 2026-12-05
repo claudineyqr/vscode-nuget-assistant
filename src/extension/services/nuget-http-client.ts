@@ -11,7 +11,7 @@ import { decodeNuGetResponseBody } from './nuget-response';
 import {
   assertHttpCredentialsAllowed,
   createPinnedAddressLookup,
-  isValidRequestHeaders,
+  nugetHttpRequestSchema,
   parseHttpUrl,
   parseRedirectUrl,
   selectRequestAddress,
@@ -39,44 +39,45 @@ export class NuGetHttpClient {
     configuredSources: PackageSource[],
     postMessage: (payload: NuGetHttpResponseMessage) => unknown
   ): Promise<void> {
-    const requestedUrl = parseHttpUrl(message.url);
-    const sourceUrl = parseHttpUrl(message.sourceUrl);
-    const configuredSource = configuredSources.find((source) => source.url === message.sourceUrl);
-    if (
-      typeof message.requestId !== 'string' || message.requestId.length > 128 ||
-      !requestedUrl || !sourceUrl || !isValidRequestHeaders(message.headers) || !configuredSource
-    ) {
+    const parsed = nugetHttpRequestSchema.safeParse(message);
+    const sourceUrl = parsed.success ? parseHttpUrl(parsed.data.sourceUrl) : undefined;
+    const configuredSource = parsed.success
+      ? configuredSources.find((source) => source.url === parsed.data.sourceUrl)
+      : undefined;
+
+    if (!parsed.success || !sourceUrl || !configuredSource) {
       if (typeof message.requestId === 'string' && message.requestId.length <= 128) {
         postMessage({ type: 'nuget-http-response', requestId: message.requestId, statusCode: 0, error: 'Invalid NuGet request.' });
       }
       return;
     }
 
+    const { requestId, url: requestedUrl, headers } = parsed.data;
     const controller = new AbortController();
-    this.activeRequests.set(message.requestId, controller);
+    this.activeRequests.set(requestId, controller);
     try {
       const response = await this.requestText(
         requestedUrl,
         sourceUrl,
-        message.headers,
+        headers,
         controller.signal,
         configuredSource.authorizationHeader
       );
       if (controller.signal.aborted) {
         return;
       }
-      postMessage({ type: 'nuget-http-response', requestId: message.requestId, ...response });
+      postMessage({ type: 'nuget-http-response', requestId, ...response });
       this.logger.logHttpResponse(response.statusCode, sanitizeUrl(message.url));
     } catch (error) {
       if (controller.signal.aborted) {
         return;
       }
       const details = formatErrorMessage(error);
-      postMessage({ type: 'nuget-http-response', requestId: message.requestId, statusCode: 0, error: details });
+      postMessage({ type: 'nuget-http-response', requestId, statusCode: 0, error: details });
       this.logger.logError(`NuGet HTTP failed in ${sanitizeUrl(message.url)}: ${details}`);
     } finally {
-      if (this.activeRequests.get(message.requestId) === controller) {
-        this.activeRequests.delete(message.requestId);
+      if (this.activeRequests.get(requestId) === controller) {
+        this.activeRequests.delete(requestId);
       }
     }
   }
@@ -89,56 +90,73 @@ export class NuGetHttpClient {
     }
   }
 
-  public async requestText(
+  public requestText(
     initialUrl: URL,
     sourceUrl: URL,
     headers: Record<string, string>,
     signal: AbortSignal,
     authorizationHeader?: string
   ): Promise<HttpTextResult> {
-    let currentUrl = initialUrl;
-    const originalOrigin = initialUrl.origin;
-    let authorizationAllowed = initialUrl.origin === sourceUrl.origin;
+    return this.requestHop(initialUrl, sourceUrl, headers, signal, {
+      authorizationHeader,
+      originalOrigin: initialUrl.origin,
+      authorizationAllowed: initialUrl.origin === sourceUrl.origin,
+      redirects: 0,
+    });
+  }
 
-    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-      throwIfAborted(signal);
-
-      const sameOriginAsSource = currentUrl.origin === sourceUrl.origin;
-      const sendAuthorization = Boolean(
-        authorizationHeader &&
-        currentUrl.origin === originalOrigin &&
-        shouldSendSourceAuthorization(sourceUrl, currentUrl, authorizationAllowed)
-      );
-      const allowInsecureHttpCredentials = vscode.workspace
-        .getConfiguration('nuget-assistant')
-        .get<unknown>('allowInsecureHttpCredentials', false) === true;
-      assertHttpCredentialsAllowed(currentUrl, sendAuthorization, allowInsecureHttpCredentials);
-
-      const hostname = currentUrl.hostname.replace(/^\[|\]$/g, '');
-      const addresses = await dns.promises.lookup(hostname, { all: true, verbatim: true });
-      throwIfAborted(signal);
-
-      const selectedAddress = selectRequestAddress(addresses, sameOriginAsSource);
-      if (!selectedAddress) {
-        throw new Error('The NuGet source host could not be resolved.');
-      }
-
-      const hop = await this.performSingleGet(
-        currentUrl,
-        buildRequestHeaders(headers, sendAuthorization ? authorizationHeader : undefined),
-        createPinnedAddressLookup(selectedAddress),
-        signal
-      );
-
-      if (hop.redirectUrl) {
-        authorizationAllowed = authorizationAllowed && hop.redirectUrl.origin === currentUrl.origin;
-        currentUrl = hop.redirectUrl;
-        continue;
-      }
-      return hop.result!;
+  private async requestHop(
+    currentUrl: URL,
+    sourceUrl: URL,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+    context: {
+      authorizationHeader?: string;
+      originalOrigin: string;
+      authorizationAllowed: boolean;
+      redirects: number;
+    }
+  ): Promise<HttpTextResult> {
+    throwIfAborted(signal);
+    if (context.redirects > MAX_REDIRECTS) {
+      throw new Error('Too many redirects while contacting the NuGet source.');
     }
 
-    throw new Error('Too many redirects while contacting the NuGet source.');
+    const sameOriginAsSource = currentUrl.origin === sourceUrl.origin;
+    const sendAuthorization = Boolean(
+      context.authorizationHeader &&
+      currentUrl.origin === context.originalOrigin &&
+      shouldSendSourceAuthorization(sourceUrl, currentUrl, context.authorizationAllowed)
+    );
+    const allowInsecureHttpCredentials = vscode.workspace
+      .getConfiguration('nuget-assistant')
+      .get<unknown>('allowInsecureHttpCredentials', false) === true;
+    assertHttpCredentialsAllowed(currentUrl, sendAuthorization, allowInsecureHttpCredentials);
+
+    const hostname = currentUrl.hostname.replace(/^\[|\]$/g, '');
+    const addresses = await dns.promises.lookup(hostname, { all: true, verbatim: true });
+    throwIfAborted(signal);
+
+    const selectedAddress = selectRequestAddress(addresses, sameOriginAsSource);
+    if (!selectedAddress) {
+      throw new Error('The NuGet source host could not be resolved.');
+    }
+
+    const hop = await this.performSingleGet(
+      currentUrl,
+      buildRequestHeaders(headers, sendAuthorization ? context.authorizationHeader : undefined),
+      createPinnedAddressLookup(selectedAddress),
+      signal
+    );
+
+    if (hop.redirectUrl) {
+      return this.requestHop(hop.redirectUrl, sourceUrl, headers, signal, {
+        ...context,
+        authorizationAllowed: context.authorizationAllowed && hop.redirectUrl.origin === currentUrl.origin,
+        redirects: context.redirects + 1,
+      });
+    }
+    return hop.result!;
   }
 
   private performSingleGet(
@@ -175,7 +193,7 @@ export class NuGetHttpClient {
           return;
         }
 
-        this.readAndDecodeResponse(response, request, sanitized, startedAt).then(
+        void this.readAndDecodeResponse(response, request, sanitized, startedAt).then(
           (result) => resolve({ result }),
           reject
         );
@@ -192,36 +210,25 @@ export class NuGetHttpClient {
     });
   }
 
-  private readAndDecodeResponse(
+  private async readAndDecodeResponse(
     response: http.IncomingMessage,
     request: http.ClientRequest,
     sanitizedUrl: string,
     startedAt: number
   ): Promise<HttpTextResult> {
-    return new Promise((resolve, reject) => {
-      let size = 0;
-      const chunks: Buffer[] = [];
-      response.on('data', (chunk: Buffer | string) => {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        size += buffer.length;
-        if (size > MAX_RESPONSE_BYTES) {
-          request.destroy(new Error('NuGet source response exceeded the 5 MB limit.'));
-          return;
-        }
-        chunks.push(buffer);
-      });
-      response.on('end', () => {
-        void this.finishResponse(response, chunks, sanitizedUrl, startedAt).then(resolve, reject);
-      });
-    });
-  }
+    let size = 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buffer.length;
+      if (size > MAX_RESPONSE_BYTES) {
+        const limitError = new Error('NuGet source response exceeded the 5 MB limit.');
+        request.destroy(limitError);
+        throw limitError;
+      }
+      chunks.push(buffer);
+    }
 
-  private async finishResponse(
-    response: http.IncomingMessage,
-    chunks: Buffer[],
-    sanitizedUrl: string,
-    startedAt: number
-  ): Promise<HttpTextResult> {
     const decoded = await decodeNuGetResponseBody(Buffer.concat(chunks), response.headers['content-encoding']);
     if (decoded.length > MAX_RESPONSE_BYTES) {
       throw new Error('NuGet source response exceeded the 5 MB limit after decompression.');

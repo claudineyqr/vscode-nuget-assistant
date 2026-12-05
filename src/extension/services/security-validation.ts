@@ -1,6 +1,7 @@
 import * as net from 'node:net';
 import * as path from 'node:path';
 import * as ipaddr from 'ipaddr.js';
+import { z } from 'zod';
 import { normalizePathForComparison } from './fs-utils';
 
 export interface ResolvedNetworkAddress {
@@ -8,42 +9,68 @@ export interface ResolvedNetworkAddress {
   family: number;
 }
 
+const IDENTIFIER_LIST_PATTERN = /^[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/;
+const PACKAGE_ID_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+const PACKAGE_VERSION_CORE_PATTERN = /^(0|[1-9]\d*)(?:\.(0|[1-9]\d*)){0,3}$/;
+const SENSITIVE_URL_PARAM_PATTERN = /token|password|secret|api[-_]?key|authorization/i;
+
+export const packageIdSchema = z.string().max(100).regex(PACKAGE_ID_PATTERN);
+
+export const packageVersionSchema = z.string().min(1).max(128).refine((value) => {
+  const [withoutBuild, ...buildParts] = value.split('+');
+  if (buildParts.length > 1 || (buildParts.length === 1 && !IDENTIFIER_LIST_PATTERN.test(buildParts[0]))) {
+    return false;
+  }
+  const dashIndex = withoutBuild.indexOf('-');
+  const core = dashIndex >= 0 ? withoutBuild.slice(0, dashIndex) : withoutBuild;
+  const prerelease = dashIndex >= 0 ? withoutBuild.slice(dashIndex + 1) : undefined;
+  if (prerelease !== undefined && !IDENTIFIER_LIST_PATTERN.test(prerelease)) {
+    return false;
+  }
+  return PACKAGE_VERSION_CORE_PATTERN.test(core);
+});
+
+export const requestHeadersSchema = z
+  .record(z.string(), z.string())
+  .refine((headers) => Object.keys(headers).length <= 8)
+  .refine((headers) =>
+    Object.entries(headers).every(
+      ([name, value]) => name.toLowerCase() === 'accept' && value.length <= 1024 && !/[\r\n]/.test(value)
+    )
+  );
+
+export const nugetHttpRequestSchema = z.object({
+  requestId: z.string().max(128),
+  url: z.string().transform((value) => parseHttpUrl(value)).pipe(z.instanceof(URL)),
+  sourceUrl: z.string(),
+  headers: requestHeadersSchema,
+});
+
+export const installMessageSchema = z.object({
+  packageId: packageIdSchema,
+  packageVersion: packageVersionSchema,
+  packageSourceUrl: z.string().refine((value) => parseHttpUrl(value) !== undefined),
+  projectName: z.string().optional(),
+  projectPaths: z.array(z.string()).optional(),
+  operation: z.enum(['install', 'update']).optional(),
+});
+
+export const uninstallMessageSchema = z.object({
+  packageId: packageIdSchema,
+  projectName: z.string().optional(),
+  projectPaths: z.array(z.string()).optional(),
+});
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isValidPackageId(value: unknown): value is string {
-  return typeof value === 'string' && value.length <= 100 && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(value);
+  return packageIdSchema.safeParse(value).success;
 }
 
 export function isValidPackageVersion(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > 128) {
-    return false;
-  }
-
-  let version = value;
-  if (version.includes('+')) {
-    const buildMetadataIndex = version.indexOf('+');
-    if (version.slice(buildMetadataIndex + 1).includes('+') || !isValidIdentifierList(version.slice(buildMetadataIndex + 1))) {
-      return false;
-    }
-    version = version.slice(0, buildMetadataIndex);
-  }
-
-  if (version.includes('-')) {
-    const prereleaseIndex = version.indexOf('-');
-    if (!isValidIdentifierList(version.slice(prereleaseIndex + 1))) {
-      return false;
-    }
-    version = version.slice(0, prereleaseIndex);
-  }
-
-  const numericParts = version.split('.');
-  return numericParts.length <= 4 && numericParts.every((part) => /^(0|[1-9]\d*)$/.test(part));
-}
-
-function isValidIdentifierList(value: string): boolean {
-  return value.length > 0 && value.split('.').every((part) => /^[0-9A-Za-z-]+$/.test(part));
+  return packageVersionSchema.safeParse(value).success;
 }
 
 export function parseHttpUrl(value: unknown): URL | undefined {
@@ -61,7 +88,7 @@ export function parseHttpUrl(value: unknown): URL | undefined {
     if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) {
       return undefined;
     }
-    if (Array.from(url.searchParams.keys()).some((name) => /token|password|secret|api[-_]?key|authorization/i.test(name))) {
+    if (Array.from(url.searchParams.keys()).some((name) => SENSITIVE_URL_PARAM_PATTERN.test(name))) {
       return undefined;
     }
     return url;
@@ -83,26 +110,20 @@ export function parseRedirectUrl(location: string, baseUrl: URL): URL | undefine
 }
 
 export function isValidRequestHeaders(value: unknown): value is Record<string, string> {
-  if (!isRecord(value) || Object.keys(value).length > 8) {
-    return false;
-  }
-  return Object.entries(value).every(([name, item]) =>
-    name.toLowerCase() === 'accept' && typeof item === 'string' && item.length <= 1024 && !/[\r\n]/.test(item)
-  );
+  return requestHeadersSchema.safeParse(value).success;
 }
 
 export function validateProjectTargets(selectedPaths: unknown, allowedPaths: string[]): string[] {
-  if (!Array.isArray(selectedPaths) || selectedPaths.length === 0 || selectedPaths.length > 100) {
+  const parsed = z.array(z.string().min(1).max(4096)).min(1).max(100).safeParse(selectedPaths);
+  if (!parsed.success) {
     return [];
   }
   const allowed = new Set(allowedPaths.map(normalizePathForComparison));
-  const normalized = selectedPaths.map((candidate) =>
-    typeof candidate === 'string' && candidate.length > 0 && candidate.length <= 4096 ? path.resolve(candidate) : ''
-  );
-  if (normalized.some((candidate) => !candidate || !allowed.has(normalizePathForComparison(candidate)))) {
+  const resolved = parsed.data.map((candidate) => path.resolve(candidate));
+  if (resolved.some((candidate) => !allowed.has(normalizePathForComparison(candidate)))) {
     return [];
   }
-  return Array.from(new Set(normalized));
+  return Array.from(new Set(resolved));
 }
 
 export function shouldSendSourceAuthorization(sourceUrl: URL, requestUrl: URL, authorizationAllowed: boolean): boolean {

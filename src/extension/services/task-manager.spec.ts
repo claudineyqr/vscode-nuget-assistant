@@ -42,6 +42,10 @@ describe('TaskManager package operation progress', () => {
     });
   });
 
+  const run = (task: vscode.Task) => async (runTask: (t: vscode.Task) => Promise<number | undefined>) => {
+    await runTask(task);
+  };
+
   it('reports the active package as the queue advances, then signals completion', async () => {
     const progress: unknown[] = [];
     const finished = jest.fn();
@@ -49,8 +53,8 @@ describe('TaskManager package operation progress', () => {
     const firstTask = { name: 'nuget-assistant' } as vscode.Task;
     const secondTask = { name: 'nuget-assistant' } as vscode.Task;
 
-    manager.executeTask(firstTask, { action: 'update', packageId: 'Package1' });
-    manager.executeTask(secondTask, { action: 'remove', packageId: 'Package2' });
+    manager.enqueue({ action: 'update', packageId: 'Package1' }, run(firstTask));
+    manager.enqueue({ action: 'remove', packageId: 'Package2' }, run(secondTask));
     await flushPromises();
 
     expect(progress).toEqual([{ action: 'update', packageId: 'Package1' }]);
@@ -75,14 +79,12 @@ describe('TaskManager package operation progress', () => {
 
   it('waits for project reload before starting tasks queued during reload', async () => {
     let finishReload: (() => void) | undefined;
-    const finished = jest.fn(() => new Promise<void>((resolve) => {
-      finishReload = resolve;
-    }));
+    const finished = jest.fn(() => new Promise<void>((resolve) => { finishReload = resolve; }));
     const firstTask = { name: 'nuget-assistant' } as vscode.Task;
     const secondTask = { name: 'nuget-assistant' } as vscode.Task;
     const manager = new TaskManager(jest.fn(), finished);
 
-    manager.executeTask(firstTask, { action: 'install', packageId: 'Package1' });
+    manager.enqueue({ action: 'install', packageId: 'Package1' }, run(firstTask));
     await flushPromises();
     finishTask(firstTask);
     await flushPromises();
@@ -90,7 +92,7 @@ describe('TaskManager package operation progress', () => {
     expect(finished).toHaveBeenCalledTimes(1);
     expect(tasks.executeTask).toHaveBeenCalledTimes(1);
 
-    manager.executeTask(secondTask, { action: 'remove', packageId: 'Package2' });
+    manager.enqueue({ action: 'remove', packageId: 'Package2' }, run(secondTask));
     expect(tasks.executeTask).toHaveBeenCalledTimes(1);
 
     finishReload?.();
@@ -110,8 +112,8 @@ describe('TaskManager package operation progress', () => {
     const firstTask = { name: 'nuget-assistant' } as vscode.Task;
     const secondTask = { name: 'nuget-assistant' } as vscode.Task;
 
-    firstManager.executeTask(firstTask, { action: 'update', packageId: 'Package1' });
-    secondManager.executeTask(secondTask, { action: 'update', packageId: 'Package2' });
+    firstManager.enqueue({ action: 'update', packageId: 'Package1' }, run(firstTask));
+    secondManager.enqueue({ action: 'update', packageId: 'Package2' }, run(secondTask));
     await flushPromises();
 
     finishTask(firstTask);
@@ -123,15 +125,12 @@ describe('TaskManager package operation progress', () => {
 
     finishTask(secondTask);
     await flushPromises();
-
     expect(secondFinished).toHaveBeenCalledTimes(1);
   });
 
   it('disposes an idle listener immediately', () => {
     const manager = new TaskManager(jest.fn(), jest.fn());
-
     manager.dispose();
-
     expect(listeners[0].disposable.dispose).toHaveBeenCalledTimes(1);
   });
 
@@ -142,8 +141,8 @@ describe('TaskManager package operation progress', () => {
     const firstTask = { name: 'nuget-assistant' } as vscode.Task;
     const secondTask = { name: 'nuget-assistant' } as vscode.Task;
 
-    manager.executeTask(firstTask, { action: 'update', packageId: 'Package1' });
-    manager.executeTask(secondTask, { action: 'update', packageId: 'Package2' });
+    manager.enqueue({ action: 'update', packageId: 'Package1' }, run(firstTask));
+    manager.enqueue({ action: 'update', packageId: 'Package2' }, run(secondTask));
     await flushPromises();
     manager.dispose();
 
@@ -169,8 +168,8 @@ describe('TaskManager package operation progress', () => {
     const secondTask = { name: 'nuget-assistant' } as vscode.Task;
     const manager = new TaskManager(jest.fn(), finished);
 
-    manager.executeTask(firstTask, { action: 'update', packageId: 'Package1' });
-    manager.executeTask(secondTask, { action: 'update', packageId: 'Package2' });
+    manager.enqueue({ action: 'update', packageId: 'Package1' }, run(firstTask));
+    manager.enqueue({ action: 'update', packageId: 'Package2' }, run(secondTask));
     await flushPromises();
 
     const activeExecution = executions.get(firstTask) as vscode.TaskExecution & { terminate: jest.Mock };
@@ -189,12 +188,10 @@ describe('TaskManager package operation progress', () => {
 
   it('terminates a task if cancellation arrives before VS Code returns its execution', async () => {
     let resolveExecution: ((execution: vscode.TaskExecution) => void) | undefined;
-    tasks.executeTask.mockImplementation(() => new Promise<vscode.TaskExecution>((resolve) => {
-      resolveExecution = resolve;
-    }));
+    tasks.executeTask.mockImplementation(() => new Promise<vscode.TaskExecution>((resolve) => { resolveExecution = resolve; }));
     const task = { name: 'nuget-assistant' } as vscode.Task;
     const manager = new TaskManager(jest.fn(), jest.fn());
-    manager.executeTask(task, { action: 'install', packageId: 'Package1' });
+    manager.enqueue({ action: 'install', packageId: 'Package1' }, run(task));
     await Promise.resolve();
     manager.cancelTasks();
 
@@ -220,8 +217,8 @@ describe('TaskManager package operation progress', () => {
     });
     const manager = new TaskManager(jest.fn(), finished, startFailed);
 
-    manager.executeTask(failedTask, { action: 'update', packageId: 'Package1' });
-    manager.executeTask(nextTask, { action: 'update', packageId: 'Package2' });
+    manager.enqueue({ action: 'update', packageId: 'Package1' }, run(failedTask));
+    manager.enqueue({ action: 'update', packageId: 'Package2' }, run(nextTask));
     await flushPromises();
 
     expect(startFailed).toHaveBeenCalledWith(new Error('task could not start'), { action: 'update', packageId: 'Package1' });
@@ -229,82 +226,84 @@ describe('TaskManager package operation progress', () => {
 
     finishTask(nextTask);
     await flushPromises();
-
     expect(finished).toHaveBeenCalledTimes(1);
   });
 
-  it('prepares queued tasks only when active and waits for process completion callbacks', async () => {
-    let finishCallback: (() => void) | undefined;
-    const firstTask = { name: 'nuget-assistant' } as vscode.Task;
-    const secondTask = { name: 'nuget-assistant' } as vscode.Task;
-    const firstCallback = jest.fn((exitCode: number | undefined) => new Promise<void>((resolve) => {
-      expect(exitCode).toBe(1);
-      finishCallback = resolve;
-    }));
-    const firstFactory = jest.fn(async () => ({ task: firstTask, onProcessEnd: firstCallback }));
-    const secondFactory = jest.fn(async () => ({ task: secondTask }));
-    const manager = new TaskManager(jest.fn(), jest.fn());
-
-    manager.executeTask(firstFactory, { action: 'install', packageId: 'Package1' });
-    manager.executeTask(secondFactory, { action: 'install', packageId: 'Package2' });
-    await flushPromises();
-
-    expect(firstFactory).toHaveBeenCalledTimes(1);
-    expect(secondFactory).not.toHaveBeenCalled();
-    const firstExecution = executions.get(firstTask);
-    if (!firstExecution) {
-      throw new Error('Task execution was not recorded.');
-    }
-    processListeners.forEach(({ handler }) => handler({ execution: firstExecution as vscode.TaskExecution, exitCode: 1 }));
-    finishTask(firstTask);
-    await flushPromises();
-
-    expect(firstCallback).toHaveBeenCalledWith(1);
-    expect(secondFactory).not.toHaveBeenCalled();
-
-    finishCallback?.();
-    await flushPromises();
-
-    expect(secondFactory).toHaveBeenCalledTimes(1);
-    expect(tasks.executeTask).toHaveBeenLastCalledWith(secondTask);
-  });
-
-  it('runs a retry task before advancing the queue when a completion callback requests one', async () => {
+  it('resolves process exit codes and supports multi-step retry jobs before advancing', async () => {
     const firstTask = { name: 'nuget-assistant' } as vscode.Task;
     const retryTask = { name: 'nuget-assistant' } as vscode.Task;
     const nextTask = { name: 'nuget-assistant' } as vscode.Task;
-    const secondAttempt = jest.fn();
-    const firstAttempt = jest.fn(() => ({ task: retryTask, onProcessEnd: secondAttempt }));
+    const recordedExitCodes: Array<number | undefined> = [];
     const manager = new TaskManager(jest.fn(), jest.fn());
 
-    manager.executeTask(async () => ({ task: firstTask, onProcessEnd: firstAttempt }), { action: 'update', packageId: 'Package1' });
-    manager.executeTask(nextTask, { action: 'update', packageId: 'Package2' });
+    manager.enqueue({ action: 'update', packageId: 'Package1' }, async (runTask) => {
+      const code1 = await runTask(firstTask);
+      recordedExitCodes.push(code1);
+      const code2 = await runTask(retryTask);
+      recordedExitCodes.push(code2);
+    });
+    manager.enqueue({ action: 'update', packageId: 'Package2' }, run(nextTask));
     await flushPromises();
+
+    const firstExec = executions.get(firstTask)!;
+    processListeners.forEach(({ handler }) => handler({ execution: firstExec, exitCode: 1 }));
     finishTask(firstTask);
     await flushPromises();
 
-    expect(firstAttempt).toHaveBeenCalledWith(undefined);
     expect(tasks.executeTask).toHaveBeenLastCalledWith(retryTask);
-    expect(tasks.executeTask).toHaveBeenCalledTimes(2);
-
+    const retryExec = executions.get(retryTask)!;
+    processListeners.forEach(({ handler }) => handler({ execution: retryExec, exitCode: 0 }));
     finishTask(retryTask);
     await flushPromises();
 
-    expect(secondAttempt).toHaveBeenCalledWith(undefined);
+    expect(recordedExitCodes).toEqual([1, 0]);
     expect(tasks.executeTask).toHaveBeenLastCalledWith(nextTask);
   });
 
-  it('passes an undefined exit code to the callback when task startup fails', async () => {
-    const task = { name: 'nuget-assistant' } as vscode.Task;
-    const onProcessEnd = jest.fn();
-    tasks.executeTask.mockRejectedValue(new Error('task could not start'));
+  it('starts the next queued job lazily only after async post-task work of the active job completes', async () => {
+    let finishPostWork: (() => void) | undefined;
+    const firstTask = { name: 'nuget-assistant' } as vscode.Task;
+    const secondTask = { name: 'nuget-assistant' } as vscode.Task;
+    const secondJob = jest.fn(run(secondTask));
     const manager = new TaskManager(jest.fn(), jest.fn());
 
-    manager.executeTask(async () => ({ task, onProcessEnd }), { action: 'install', packageId: 'Package1' });
+    manager.enqueue({ action: 'install', packageId: 'Package1' }, async (runTask) => {
+      await runTask(firstTask);
+      await new Promise<void>((resolve) => { finishPostWork = resolve; });
+    });
+    manager.enqueue({ action: 'install', packageId: 'Package2' }, secondJob);
     await flushPromises();
 
-    expect(onProcessEnd).toHaveBeenCalledTimes(1);
-    expect(onProcessEnd).toHaveBeenCalledWith(undefined);
+    expect(secondJob).not.toHaveBeenCalled();
+    finishTask(firstTask);
+    await flushPromises();
+    expect(secondJob).not.toHaveBeenCalled();
+
+    finishPostWork?.();
+    await flushPromises();
+    expect(secondJob).toHaveBeenCalledTimes(1);
+    expect(tasks.executeTask).toHaveBeenLastCalledWith(secondTask);
+  });
+
+  it('propagates task startup errors to the job so it can clean up before invoking the failure callback', async () => {
+    const task = { name: 'nuget-assistant' } as vscode.Task;
+    const cleanup = jest.fn();
+    const failed = jest.fn();
+    tasks.executeTask.mockRejectedValueOnce(new Error('task could not start'));
+    const manager = new TaskManager(jest.fn(), jest.fn(), failed);
+
+    manager.enqueue({ action: 'install', packageId: 'Package1' }, async (runTask) => {
+      try {
+        await runTask(task);
+      } catch (error) {
+        cleanup();
+        throw error;
+      }
+    });
+    await flushPromises();
+
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith(new Error('task could not start'), { action: 'install', packageId: 'Package1' });
   });
 
   function finishTask(task: vscode.Task): void {

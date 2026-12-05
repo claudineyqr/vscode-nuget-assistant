@@ -1,8 +1,6 @@
-import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { disposeAll } from './services/disposables';
 import NuGetConfigMessageHandler from './services/nuget-config-message-handler';
-import { getWebviewHtml } from './webview-html';
+import { createManagedWebviewPanel, ManagedWebviewPanel } from './webview-panel-factory';
 
 export default class ConfigPanel {
   public static currentPanel: ConfigPanel | undefined = undefined;
@@ -10,27 +8,25 @@ export default class ConfigPanel {
   private static readonly viewType = 'nuget-assistant-configurations';
   private static readonly title = 'Nuget Assistant: Configurations';
 
-  private readonly panel: vscode.WebviewPanel;
-  private readonly extensionPath: string;
-  private readonly handler: NuGetConfigMessageHandler;
-  private readonly disposables: vscode.Disposable[] = [];
+  private readonly managed: ManagedWebviewPanel;
 
   public static createOrShow(extensionPath: string, outputChannel: vscode.OutputChannel): ConfigPanel | undefined {
+    const column = vscode.window.activeTextEditor?.viewColumn;
     if (ConfigPanel.currentPanel) {
-      ConfigPanel.currentPanel.panel.reveal(vscode.window.activeTextEditor?.viewColumn);
+      ConfigPanel.currentPanel.managed.reveal(column);
       return ConfigPanel.currentPanel;
     }
 
     ConfigPanel.currentPanel = new ConfigPanel(
       extensionPath,
-      vscode.window.activeTextEditor?.viewColumn ?? vscode.ViewColumn.One,
+      column ?? vscode.ViewColumn.One,
       outputChannel
     );
     return ConfigPanel.currentPanel;
   }
 
   public static reloadAllForLanguageChange(): void {
-    ConfigPanel.currentPanel?.reloadForLanguageChange();
+    ConfigPanel.currentPanel?.managed.reload();
   }
 
   private constructor(
@@ -38,31 +34,16 @@ export default class ConfigPanel {
     column: vscode.ViewColumn,
     outputChannel: vscode.OutputChannel
   ) {
-    this.extensionPath = extensionPath;
-
-    this.panel = vscode.window.createWebviewPanel(ConfigPanel.viewType, ConfigPanel.title, column, {
-      enableScripts: true,
-      localResourceRoots: [vscode.Uri.file(path.join(this.extensionPath, 'dist'))],
-      retainContextWhenHidden: true,
+    this.managed = createManagedWebviewPanel({
+      extensionPath,
+      viewType: ConfigPanel.viewType,
+      title: ConfigPanel.title,
+      route: 'configurations',
+      column,
+      createHandler: (webview) => new NuGetConfigMessageHandler(webview, outputChannel),
+      onDispose: () => {
+        ConfigPanel.currentPanel = undefined;
+      },
     });
-    this.panel.iconPath = vscode.Uri.file(path.join(this.extensionPath, 'images', 'logo.png'));
-    this.handler = new NuGetConfigMessageHandler(this.panel.webview, outputChannel);
-    this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
-    this.panel.webview.html = this.getHtmlForWebview();
-  }
-
-  private dispose(): void {
-    ConfigPanel.currentPanel = undefined;
-    this.handler.dispose();
-    this.panel.dispose();
-    disposeAll(this.disposables);
-  }
-
-  private getHtmlForWebview(): string {
-    return getWebviewHtml(this.extensionPath, this.panel.webview, 'configurations');
-  }
-
-  private reloadForLanguageChange(): void {
-    this.panel.webview.html = this.getHtmlForWebview();
   }
 }

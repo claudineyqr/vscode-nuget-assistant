@@ -1,0 +1,54 @@
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import { disposeAll } from './services/disposables';
+import { getWebviewHtml } from './webview-html';
+
+export interface ManagedWebviewPanel {
+  reveal(column?: vscode.ViewColumn): void;
+  reload(): void;
+}
+
+export interface ManagedWebviewPanelOptions {
+  extensionPath: string;
+  viewType: string;
+  title: string;
+  route: Parameters<typeof getWebviewHtml>[2];
+  column: vscode.ViewColumn;
+  createHandler: (webview: vscode.Webview) => vscode.Disposable;
+  onDispose: () => void;
+}
+
+export function createManagedWebviewPanel(options: ManagedWebviewPanelOptions): ManagedWebviewPanel {
+  const disposables: vscode.Disposable[] = [];
+  const panel = vscode.window.createWebviewPanel(options.viewType, options.title, options.column, {
+    enableScripts: true,
+    localResourceRoots: [vscode.Uri.file(path.join(options.extensionPath, 'dist'))],
+    retainContextWhenHidden: true,
+  });
+  panel.iconPath = vscode.Uri.file(path.join(options.extensionPath, 'images', 'logo.png'));
+
+  const handler = options.createHandler(panel.webview);
+
+  const reload = (): void => {
+    panel.webview.html = getWebviewHtml(options.extensionPath, panel.webview, options.route);
+  };
+
+  let disposed = false;
+  panel.onDidDispose(() => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    options.onDispose();
+    handler.dispose();
+    panel.dispose();
+    disposeAll(disposables);
+  }, null, disposables);
+
+  reload();
+
+  return {
+    reveal: (column) => panel.reveal(column),
+    reload,
+  };
+}

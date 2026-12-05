@@ -7,7 +7,7 @@ import { ExecutionMode } from '../models/execution-mode';
 import { ExtensionLogger } from './extension-logger';
 import { PackageOperationRunner } from './package-operation-runner';
 import { ProjectFileEditor } from './project-file-editor';
-import { TaskManager } from './task-manager';
+import { QueuedOperation, TaskManager } from './task-manager';
 
 describe('PackageOperationRunner', () => {
   const projectPath = path.resolve('workspace', 'demo.csproj');
@@ -40,7 +40,7 @@ describe('PackageOperationRunner', () => {
     const rollback = jest.fn();
     const editorApply = jest.fn(() => rollback);
     const editorApplyMany = jest.fn(() => rollback);
-    const taskManager = { executeTask: jest.fn() };
+    const taskManager = { enqueue: jest.fn() };
     const logger = { log: jest.fn(), logError: jest.fn(), logHandledError: jest.fn() };
     const runner = new PackageOperationRunner(
       taskManager as unknown as TaskManager,
@@ -80,7 +80,7 @@ describe('PackageOperationRunner', () => {
   it('queues every package from a batch message in dotnet mode and ignores non-arrays', () => {
     const { runner, taskManager } = makeRunner(ExecutionMode.Dotnet);
     runner.addPackages({ command: 'add-packages', packages: null as never }, configuredSources);
-    expect(taskManager.executeTask).not.toHaveBeenCalled();
+    expect(taskManager.enqueue).not.toHaveBeenCalled();
 
     runner.addPackages({
       command: 'add-packages',
@@ -90,8 +90,8 @@ describe('PackageOperationRunner', () => {
       ],
     }, configuredSources);
 
-    expect(taskManager.executeTask).toHaveBeenCalledTimes(2);
-    expect(taskManager.executeTask.mock.calls.map(([, op]) => op)).toEqual([
+    expect(taskManager.enqueue).toHaveBeenCalledTimes(2);
+    expect(taskManager.enqueue.mock.calls.map(([op]) => op)).toEqual([
       { action: 'update', packageId: 'Package1' },
       { action: 'update', packageId: 'Package2' },
     ]);
@@ -101,9 +101,8 @@ describe('PackageOperationRunner', () => {
     const { runner, editorApply, taskManager, createTask } = makeRunner(ExecutionMode.ProjectFile);
 
     runner.addPackage(addMessage, configuredSources);
-    const [prepare, operation] = taskManager.executeTask.mock.calls[0] as [() => Promise<{ onProcessEnd: (code: number | undefined) => void }>, unknown];
-    const prepared = await prepare();
-    prepared.onProcessEnd(0);
+    const [operation, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+    await job(async () => 0);
 
     expect(editorApply).toHaveBeenCalledWith(projectPath, 'Contoso.Widget', '2.1.0');
     expect(createTask).toHaveBeenCalledWith('restore', expect.any(Array));
@@ -118,29 +117,26 @@ describe('PackageOperationRunner', () => {
         packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
       }, configuredSources);
 
-      expect(taskManager.executeTask).toHaveBeenCalledTimes(1);
-      expect(taskManager.executeTask.mock.calls[0][1]).toEqual({ action: 'update', packageId: 'Contoso.Widget', packageCount: 2 });
+      expect(taskManager.enqueue).toHaveBeenCalledTimes(1);
+      expect(taskManager.enqueue.mock.calls[0][0]).toEqual({ action: 'update', packageId: 'Contoso.Widget', packageCount: 2 });
 
-      const prepare = taskManager.executeTask.mock.calls[0][0] as () => Promise<{
-        task: { args: Array<string | { value: string }> };
-        onProcessEnd: (exitCode: number | undefined) => Promise<unknown>;
-      }>;
-      const firstAttempt = await prepare();
-      const firstLogArg = firstAttempt.task.args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
-      fs.writeFileSync(firstLogArg.value.slice('-flp:logfile='.length).split(';')[0], 'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.');
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      let attempt = 0;
+      await job(async (task) => {
+        attempt += 1;
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        const logPath = logArg.value.slice('-flp:logfile='.length).split(';')[0];
+        if (attempt === 1) {
+          fs.writeFileSync(logPath, 'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.');
+          return 1;
+        }
+        fs.writeFileSync(logPath, '');
+        return 0;
+      });
 
-      const retry = await firstAttempt.onProcessEnd(1) as {
-        task: { args: Array<string | { value: string }> };
-        onProcessEnd: (exitCode: number | undefined) => void;
-      };
-      expect(retry).toBeDefined();
       expect(rollback).toHaveBeenCalledTimes(1);
       expect(editorApplyMany).toHaveBeenNthCalledWith(2, projectPath, [{ packageId: 'Fabrikam.Utility', version: '2.1.0' }]);
-
-      const retryLogArg = retry.task.args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
-      fs.writeFileSync(retryLogArg.value.slice('-flp:logfile='.length).split(';')[0], '');
-      retry.onProcessEnd(0);
-
       expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Contoso.Widget'));
       expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('other selected updates were restored'));
     });
@@ -154,21 +150,19 @@ describe('PackageOperationRunner', () => {
         packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
       }, configuredSources);
 
-      const prepare = taskManager.executeTask.mock.calls[0][0] as () => Promise<{
-        task: { args: Array<string | { value: string }> };
-        onProcessEnd: (exitCode: number | undefined) => Promise<unknown>;
-      }>;
-      const firstAttempt = await prepare();
-      const firstLogArg = firstAttempt.task.args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
-      fs.writeFileSync(firstLogArg.value.slice('-flp:logfile='.length).split(';')[0], 'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.');
-
-      const retry = await firstAttempt.onProcessEnd(1) as {
-        task: { args: Array<string | { value: string }> };
-        onProcessEnd: (exitCode: number | undefined) => void;
-      };
-      const retryLogArg = retry.task.args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
-      fs.writeFileSync(retryLogArg.value.slice('-flp:logfile='.length).split(';')[0], 'error NU1301: Source unavailable.');
-      retry.onProcessEnd(1);
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      let attempt = 0;
+      await job(async (task) => {
+        attempt += 1;
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        const logPath = logArg.value.slice('-flp:logfile='.length).split(';')[0];
+        fs.writeFileSync(
+          logPath,
+          attempt === 1 ? 'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.' : 'error NU1301: Source unavailable.'
+        );
+        return 1;
+      });
 
       expect(rollback).toHaveBeenCalledTimes(2);
       expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('all project file changes were rolled back'));
@@ -179,15 +173,13 @@ describe('PackageOperationRunner', () => {
     await withShowErrorSpy(async (showErrorMessage) => {
       const { runner, rollback, taskManager, logger } = makeRunner(ExecutionMode.ProjectFile);
       runner.addPackage(addMessage, configuredSources);
-      const [prepare] = taskManager.executeTask.mock.calls[0] as [() => Promise<{ onProcessEnd: (code: number | undefined) => void }>];
-      (await prepare()).onProcessEnd(1);
+      await (taskManager.enqueue.mock.calls[0][1] as QueuedOperation)(async () => 1);
       expect(rollback).toHaveBeenCalledTimes(1);
       expect(showErrorMessage).toHaveBeenCalledTimes(1);
 
       rollback.mockImplementationOnce(() => { throw new Error('rollback failed'); });
       runner.addPackage(addMessage, configuredSources);
-      const [prepare2] = taskManager.executeTask.mock.calls[1] as [() => Promise<{ onProcessEnd: (code: number | undefined) => void }>];
-      (await prepare2()).onProcessEnd(1);
+      await (taskManager.enqueue.mock.calls[1][1] as QueuedOperation)(async () => 1);
       expect(logger.logError).toHaveBeenCalledWith(expect.stringContaining('rollback failed'));
       expect(showErrorMessage).toHaveBeenCalledTimes(2);
     });
@@ -197,8 +189,8 @@ describe('PackageOperationRunner', () => {
     await withShowErrorSpy(async (showErrorMessage) => {
       const { runner, rollback, editorApply, taskManager } = makeRunner(ExecutionMode.ProjectFile);
       runner.removePackage({ command: 'remove-package', packageId: 'Contoso.Widget', projectName: projectPath });
-      const [prepare, operation] = taskManager.executeTask.mock.calls[0] as [() => Promise<{ onProcessEnd: (code: number | undefined) => void }>, unknown];
-      (await prepare()).onProcessEnd(undefined);
+      const [operation, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      await job(async () => undefined);
 
       expect(editorApply).toHaveBeenCalledWith(projectPath, 'Contoso.Widget', undefined);
       expect(operation).toEqual({ action: 'remove', packageId: 'Contoso.Widget' });
@@ -218,7 +210,7 @@ describe('PackageOperationRunner', () => {
       'remove', expect.objectContaining({ value: projectPath }), 'package', expect.objectContaining({ value: 'Contoso.Widget' }),
     ]));
 
-    taskManager.executeTask.mockClear();
+    taskManager.enqueue.mockClear();
     for (const bad of [
       { ...addMessage, packageId: '../Contoso.Widget' },
       { ...addMessage, packageSourceUrl: 'https://other.example/v3/index.json' },
@@ -226,7 +218,7 @@ describe('PackageOperationRunner', () => {
     ]) {
       runner.addPackage(bad, configuredSources);
     }
-    expect(taskManager.executeTask).not.toHaveBeenCalled();
+    expect(taskManager.enqueue).not.toHaveBeenCalled();
 
     const vbPath = path.resolve('workspace', 'demo.vbproj');
     const vb = makeRunner(ExecutionMode.ProjectFile, vbPath);
@@ -239,5 +231,40 @@ describe('PackageOperationRunner', () => {
     getConfig.mockReturnValueOnce({ get: () => 'invalid-mode' });
     const runner = new PackageOperationRunner({} as never, {} as never, {} as never, () => []);
     expect(runner.getPackageExecutionMode()).toBe(ExecutionMode.ProjectFile);
+  });
+
+  it('rolls back a single edit when starting the restore task throws', async () => {
+    const { runner, rollback, taskManager } = makeRunner(ExecutionMode.ProjectFile);
+    runner.addPackage(addMessage, configuredSources);
+    const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+
+    await expect(job(async () => { throw new Error('restore launch failed'); })).rejects.toThrow('restore launch failed');
+    expect(rollback).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a batch restore error when applying remaining packages for selective retry throws', async () => {
+    await withShowErrorSpy(async (showErrorMessage) => {
+      const { runner, rollback, editorApplyMany, taskManager } = makeRunner(ExecutionMode.ProjectFile);
+      editorApplyMany
+        .mockImplementationOnce(() => rollback)
+        .mockImplementationOnce(() => { throw new Error('disk full'); });
+
+      runner.addPackages({
+        command: 'add-packages',
+        packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
+      }, configuredSources);
+
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      await job(async (task) => {
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        fs.writeFileSync(logArg.value.slice('-flp:logfile='.length).split(';')[0], 'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.');
+        return 1;
+      });
+
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('Contoso.Widget, Fabrikam.Utility'));
+      expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('disk full'));
+    });
   });
 });

@@ -94,7 +94,7 @@ suite('project file editing in the VS Code extension host', () => {
           throw new Error(message);
         },
       });
-      document = parser.parseFromString(fs.readFileSync(filePath, 'utf8'), 'application/xml');
+      document = parser.parseFromString(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''), 'application/xml');
     } catch (error) {
       assert.fail(`${filePath} must contain valid XML: ${error.message}`);
     }

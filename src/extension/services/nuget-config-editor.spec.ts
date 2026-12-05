@@ -332,6 +332,20 @@ describe('NuGetConfigEditor', () => {
     await expect(editor.saveAsync(projectFilePath, userConfigPath(), 'not-an-array')).rejects.toThrow();
   });
 
+  it('loads and saves NuGet.Config files with a leading UTF-8 BOM', async () => {
+    writeUserConfig('\uFEFF<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />\n  </packageSources>\n</configuration>\n');
+
+    const loaded = await editor.loadAsync(projectFilePath, userConfigPath());
+    expect(loaded.sources).toEqual([
+      { name: 'nuget.org', url: 'https://api.nuget.org/v3/index.json', enabled: true, hasPassword: false },
+    ]);
+
+    await editor.saveAsync(projectFilePath, userConfigPath(), [
+      { name: 'nuget.org', url: 'https://api.nuget.org/v3/index.json', enabled: true },
+    ]);
+    expect(readUserConfig().startsWith('\uFEFF')).toBe(true);
+  });
+
   it('reports invalid XML as a parsing error', async () => {
     writeUserConfig('<configuration><packageSources>');
 

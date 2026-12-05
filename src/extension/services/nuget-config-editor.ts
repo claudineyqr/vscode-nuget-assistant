@@ -21,6 +21,19 @@ import {
 
 const DEFAULT_CONFIG_XML = '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n</configuration>\n';
 
+interface UpdateIndex {
+  find: (sourceName: string) => NuGetConfigSourceUpdate | undefined;
+  orderOf: (encodedName: string) => number;
+}
+
+interface ConfigUpdateContext {
+  doc: Document;
+  root: Element;
+  updates: NuGetConfigSourceUpdate[];
+  index: UpdateIndex;
+  removedOwnSources: Set<string>;
+}
+
 export default class NuGetConfigEditor {
   public constructor(private readonly loader: NuGetConfigLoader = new NuGetConfigLoader()) {}
 
@@ -53,12 +66,12 @@ export default class NuGetConfigEditor {
     }
 
     const existingText = await readTextAsync(selected.path);
-    const baseText = existingText?.trim() ? existingText : DEFAULT_CONFIG_XML;
-    const doc = parseConfigDocument(baseText, selected.path);
+    const hasBom = existingText?.startsWith('\uFEFF') ?? false;
+    const doc = parseConfigDocument(existingText?.trim() ? existingText : DEFAULT_CONFIG_XML, selected.path);
     const validatedUpdates = validateNuGetConfigUpdates(updates, collectExistingContext(doc.documentElement));
 
     applyUpdatesToDocument(doc, validatedUpdates);
-    await writeTextAtomicAsync(selected.path, serializeXml(doc));
+    await writeTextAtomicAsync(selected.path, `${hasBom ? '\uFEFF' : ''}${serializeXml(doc)}`);
     return this.loadAsync(projectFilePath, selected.path);
   }
 
@@ -87,7 +100,6 @@ export default class NuGetConfigEditor {
     }
 
     const credentials = readCredentialsMap(root);
-
     return Array.from(sources.entries()).map(([key, source]) => {
       const credential = credentials.get(key);
       return {
@@ -101,13 +113,32 @@ export default class NuGetConfigEditor {
   }
 }
 
+function indexUpdates(updates: NuGetConfigSourceUpdate[]): UpdateIndex {
+  const byKey = new Map<string, NuGetConfigSourceUpdate>();
+  const order = new Map<string, number>();
+  updates.forEach((update, index) => {
+    const currentKey = normalizeSourceName(update.name);
+    byKey.set(currentKey, update);
+    order.set(currentKey, index);
+    if (update.originalName) {
+      const originalKey = normalizeSourceName(update.originalName);
+      byKey.set(originalKey, update);
+      order.set(originalKey, index);
+    }
+  });
+  return {
+    find: (name) => byKey.get(normalizeSourceName(name)),
+    orderOf: (encodedName) => order.get(normalizeSourceName(encodedName)) ?? Number.MAX_SAFE_INTEGER,
+  };
+}
+
 function readCredentialsMap(root: Element): Map<string, { username?: string; password?: string; hasPassword: boolean }> {
   const credentials = new Map<string, { username?: string; password?: string; hasPassword: boolean }>();
-  const credentialsSection = findDirectChildElement(root, 'packageSourceCredentials');
-  if (!credentialsSection) {
+  const section = findDirectChildElement(root, 'packageSourceCredentials');
+  if (!section) {
     return credentials;
   }
-  for (const sourceElement of getDirectChildElements(credentialsSection)) {
+  for (const sourceElement of getDirectChildElements(section)) {
     const adds = getDirectChildElements(sourceElement, 'add');
     const usernameEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'username');
     const passwordEntry = adds.find((entry) => entry.getAttribute('key')?.toLowerCase() === 'cleartextpassword');
@@ -139,83 +170,62 @@ function collectExistingContext(root: Element): ExistingConfigContext {
       .filter((name): name is string => Boolean(name))
       .map(normalizeSourceName)
   );
-
   const existingPasswordSources = new Set<string>();
   for (const [key, credential] of readCredentialsMap(root)) {
     if (credential.hasPassword) {
       existingPasswordSources.add(key);
     }
   }
-
   return { existingSourceNames, existingPasswordSources };
 }
 
 function applyUpdatesToDocument(doc: ParsedXmlDocument, updates: NuGetConfigSourceUpdate[]): void {
   const root = doc.documentElement;
-  const removedOwnSources = collectRemovedOwnSources(root, updates);
+  const index = indexUpdates(updates);
+  const removedOwnSources = new Set(
+    getSectionChildren(root, 'packageSources', 'add')
+      .map((entry) => entry.getAttribute('key'))
+      .filter((key): key is string => key !== null && key.length > 0 && !index.find(key))
+      .map(normalizeSourceName)
+  );
+  const context: ConfigUpdateContext = { doc, root, updates, index, removedOwnSources };
 
-  syncSection(doc, root, 'packageSources', buildPackageSourceElements(doc, root, updates));
-  syncSection(doc, root, 'disabledPackageSources', buildDisabledElements(doc, root, updates, removedOwnSources));
-  syncSection(doc, root, 'packageSourceCredentials', buildCredentialElements(doc, root, updates, removedOwnSources));
+  syncSection(doc, root, 'packageSources', buildPackageSourceElements(context));
+  syncSection(doc, root, 'disabledPackageSources', buildDisabledElements(context));
+  syncSection(doc, root, 'packageSourceCredentials', buildCredentialElements(context));
 }
 
-function collectRemovedOwnSources(root: Element, updates: NuGetConfigSourceUpdate[]): Set<string> {
-  const removed = new Set<string>();
-  for (const entry of getSectionChildren(root, 'packageSources', 'add')) {
-    const key = entry.getAttribute('key');
-    if (key && !findUpdate(updates, key)) {
-      removed.add(normalizeSourceName(key));
-    }
-  }
-  return removed;
-}
-
-function buildPackageSourceElements(doc: Document, root: Element, updates: NuGetConfigSourceUpdate[]): Element[] {
+function buildPackageSourceElements({ doc, root, updates, index }: ConfigUpdateContext): Element[] {
   const section = findDirectChildElement(root, 'packageSources');
-  const preserved = preserveClearAndRemove(section);
   const existingByKey = new Map<string, Element>();
   const unmatched: Element[] = [];
 
   for (const entry of section ? getDirectChildElements(section, 'add') : []) {
     const key = entry.getAttribute('key');
-    const value = entry.getAttribute('value');
-    if (!key || value === null) {
+    if (!key || entry.getAttribute('value') === null) {
       unmatched.push(entry);
       continue;
     }
-    const update = findUpdate(updates, key);
-    if (!update) {
-      continue;
-    }
-    const updateKey = normalizeSourceName(update.name);
-    if (!existingByKey.has(updateKey)) {
+    const update = index.find(key);
+    const updateKey = update ? normalizeSourceName(update.name) : undefined;
+    if (update && updateKey && !existingByKey.has(updateKey)) {
       entry.setAttribute('key', update.name);
       entry.setAttribute('value', update.url);
       existingByKey.set(updateKey, entry);
     }
   }
 
-  const orderedAdds = updates.map((update) => {
+  const ordered = updates.map((update) => {
     const key = normalizeSourceName(update.name);
     const existing = existingByKey.get(key);
-    if (existing) {
-      existingByKey.delete(key);
-      return existing;
-    }
-    return createAddElement(doc, update.name, update.url);
+    existingByKey.delete(key);
+    return existing ?? createAddElement(doc, update.name, update.url);
   });
-
-  return [...preserved, ...orderedAdds, ...unmatched];
+  return [...preserveClearAndRemove(section), ...ordered, ...unmatched];
 }
 
-function buildDisabledElements(
-  doc: Document,
-  root: Element,
-  updates: NuGetConfigSourceUpdate[],
-  removedOwnSources: Set<string>
-): Element[] {
+function buildDisabledElements({ doc, root, updates, index, removedOwnSources }: ConfigUpdateContext): Element[] {
   const section = findDirectChildElement(root, 'disabledPackageSources');
-  const preserved = preserveClearAndRemove(section);
   const consumed = new Set<string>();
   const adds: Element[] = [];
 
@@ -228,7 +238,7 @@ function buildDisabledElements(
     if (removedOwnSources.has(normalizeSourceName(key))) {
       continue;
     }
-    const update = findUpdate(updates, key);
+    const update = index.find(key);
     if (!update) {
       adds.push(entry);
       continue;
@@ -252,16 +262,10 @@ function buildDisabledElements(
       adds.push(createAddElement(doc, update.name, 'true'));
     }
   }
-
-  return [...preserved, ...adds];
+  return [...preserveClearAndRemove(section), ...adds];
 }
 
-function buildCredentialElements(
-  doc: Document,
-  root: Element,
-  updates: NuGetConfigSourceUpdate[],
-  removedOwnSources: Set<string>
-): Element[] {
+function buildCredentialElements({ doc, root, updates, index, removedOwnSources }: ConfigUpdateContext): Element[] {
   const section = findDirectChildElement(root, 'packageSourceCredentials');
   const entries: Array<{ encodedName: string; element: Element }> = [];
   const handled = new Set<string>();
@@ -269,7 +273,7 @@ function buildCredentialElements(
   for (const sourceElement of section ? getDirectChildElements(section) : []) {
     const decodedName = decodeXmlName(sourceElement.tagName);
     const existingAdds = getDirectChildElements(sourceElement, 'add');
-    const update = findUpdate(updates, decodedName);
+    const update = index.find(decodedName);
 
     if (!update) {
       if (!removedOwnSources.has(normalizeSourceName(decodedName)) && existingAdds.length > 0) {
@@ -288,51 +292,40 @@ function buildCredentialElements(
     if (action === 'remove') {
       continue;
     }
-
-    const targetEncodedName =
-      action === 'replace' || update.name !== decodedName ? encodeXmlName(update.name) : sourceElement.tagName;
+    const encodedName = action === 'replace' || update.name !== decodedName ? encodeXmlName(update.name) : sourceElement.tagName;
     const nextAdds = action === 'replace'
       ? applyCredentialUpdate(doc, existingAdds, update.credentials?.username ?? '', update.credentials?.password)
       : existingAdds;
     if (nextAdds.length > 0) {
-      entries.push({ encodedName: targetEncodedName, element: buildCredentialNode(doc, targetEncodedName, nextAdds) });
+      entries.push({ encodedName, element: buildCredentialNode(doc, encodedName, nextAdds) });
     }
   }
 
   for (const update of updates) {
     const updateKey = normalizeSourceName(update.name);
-    if (handled.has(updateKey) || update.credentials?.action !== 'replace') {
-      continue;
+    if (!handled.has(updateKey) && update.credentials?.action === 'replace') {
+      handled.add(updateKey);
+      const encodedName = encodeXmlName(update.name);
+      const adds = applyCredentialUpdate(doc, [], update.credentials.username ?? '', update.credentials.password);
+      entries.push({ encodedName, element: buildCredentialNode(doc, encodedName, adds) });
     }
-    handled.add(updateKey);
-    const encodedName = encodeXmlName(update.name);
-    const adds = applyCredentialUpdate(doc, [], update.credentials.username ?? '', update.credentials.password);
-    entries.push({ encodedName, element: buildCredentialNode(doc, encodedName, adds) });
   }
 
-  const order = new Map<string, number>();
-  updates.forEach((update, index) => {
-    order.set(normalizeSourceName(update.name), index);
-    if (update.originalName) {
-      order.set(normalizeSourceName(update.originalName), index);
-    }
-  });
-  const orderOf = (encodedName: string): number => order.get(normalizeSourceName(encodedName)) ?? Number.MAX_SAFE_INTEGER;
-  entries.sort((left, right) => orderOf(left.encodedName) - orderOf(right.encodedName));
-
-  return entries.map((entry) => entry.element);
+  return entries
+    .sort((left, right) => index.orderOf(left.encodedName) - index.orderOf(right.encodedName))
+    .map((entry) => entry.element);
 }
 
 function applyCredentialUpdate(doc: Document, existingAdds: Element[], username: string, password: string | undefined): Element[] {
   const result = [...existingAdds];
-  upsertCredentialEntry(doc, result, 'Username', username);
+  upsertEntry(doc, result, 'Username', username);
   if (password !== undefined) {
-    upsertCredentialEntry(doc, result, 'ClearTextPassword', password);
+    upsertEntry(doc, result, 'ClearTextPassword', password);
   }
   return result;
 }
 
-function upsertCredentialEntry(doc: Document, entries: Element[], key: string, value: string): void {
+function upsertEntry(doc: Document, entries: Element[], key: string, value: string): void {
   const existing = entries.find((entry) => entry.getAttribute('key')?.toLowerCase() === key.toLowerCase());
   if (existing) {
     existing.setAttribute('value', value);
@@ -351,35 +344,29 @@ function syncSection(doc: Document, root: Element, sectionName: string, children
   const existing = findDirectChildElement(root, sectionName);
   if (children.length === 0) {
     if (existing) {
-      removeElementWithIndent(root, existing);
+      const previous = existing.previousSibling;
+      if (previous && previous.nodeType === 3 && /^[ \t\r\n]*$/.test(previous.nodeValue ?? '')) {
+        root.removeChild(previous);
+      }
+      root.removeChild(existing);
     }
     return;
   }
 
-  const target = existing ?? appendSectionElement(doc, root, sectionName);
+  let target = existing;
+  if (!target) {
+    target = doc.createElement(sectionName);
+    const lastChild = root.lastChild;
+    if (lastChild && lastChild.nodeType === 3 && /^\s*$/.test(lastChild.nodeValue ?? '')) {
+      root.insertBefore(doc.createTextNode('\n  '), lastChild);
+      root.insertBefore(target, lastChild);
+    } else {
+      root.appendChild(doc.createTextNode('\n  '));
+      root.appendChild(target);
+      root.appendChild(doc.createTextNode('\n'));
+    }
+  }
   setFormattedChildren(doc, target, children, '  ');
-}
-
-function appendSectionElement(doc: Document, root: Element, sectionName: string): Element {
-  const section = doc.createElement(sectionName);
-  const lastChild = root.lastChild;
-  if (lastChild && lastChild.nodeType === 3 && /^\s*$/.test(lastChild.nodeValue ?? '')) {
-    root.insertBefore(doc.createTextNode('\n  '), lastChild);
-    root.insertBefore(section, lastChild);
-  } else {
-    root.appendChild(doc.createTextNode('\n  '));
-    root.appendChild(section);
-    root.appendChild(doc.createTextNode('\n'));
-  }
-  return section;
-}
-
-function removeElementWithIndent(parent: Element, element: Element): void {
-  const previous = element.previousSibling;
-  if (previous && previous.nodeType === 3 && /^[ \t\r\n]*$/.test(previous.nodeValue ?? '')) {
-    parent.removeChild(previous);
-  }
-  parent.removeChild(element);
 }
 
 function setFormattedChildren(doc: Document, container: Element, children: Element[], baseIndent: string): void {
@@ -398,8 +385,7 @@ function preserveClearAndRemove(section: Element | undefined): Element[] {
     return [];
   }
   const clear = findDirectChildElement(section, 'clear');
-  const removes = getDirectChildElements(section, 'remove');
-  return [...(clear ? [clear] : []), ...removes];
+  return [...(clear ? [clear] : []), ...getDirectChildElements(section, 'remove')];
 }
 
 function createAddElement(doc: Document, key: string, value: string): Element {
@@ -414,18 +400,7 @@ function getSectionChildren(root: Element, sectionName: string, childName: strin
   return section ? getDirectChildElements(section, childName) : [];
 }
 
-function findUpdate(updates: NuGetConfigSourceUpdate[], sourceName: string): NuGetConfigSourceUpdate | undefined {
-  const normalized = normalizeSourceName(sourceName);
-  return updates.find((update) =>
-    normalizeSourceName(update.originalName ?? update.name) === normalized ||
-    normalizeSourceName(update.name) === normalized
-  );
-}
-
-function selectCandidate(
-  candidates: NuGetConfigFileCandidate[],
-  filePath: string | undefined
-): NuGetConfigFileCandidate | undefined {
+function selectCandidate(candidates: NuGetConfigFileCandidate[], filePath: string | undefined): NuGetConfigFileCandidate | undefined {
   if (!filePath) {
     return candidates[0];
   }
@@ -446,16 +421,16 @@ async function readTextAsync(filePath: string): Promise<string | undefined> {
 
 async function writeTextAtomicAsync(filePath: string, text: string): Promise<void> {
   await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  await fs.promises.writeFile(temporaryPath, text, 'utf8');
+  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  await fs.promises.writeFile(tempPath, text, 'utf8');
   try {
-    await fs.promises.rename(temporaryPath, filePath);
+    await fs.promises.rename(tempPath, filePath);
   } catch (error) {
     try {
-      await fs.promises.copyFile(temporaryPath, filePath);
-      await fs.promises.rm(temporaryPath, { force: true });
+      await fs.promises.copyFile(tempPath, filePath);
+      await fs.promises.rm(tempPath, { force: true });
     } catch {
-      await fs.promises.rm(temporaryPath, { force: true });
+      await fs.promises.rm(tempPath, { force: true });
       throw error;
     }
   }

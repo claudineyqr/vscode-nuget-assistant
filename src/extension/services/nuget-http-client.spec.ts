@@ -9,6 +9,7 @@ import * as dns from 'node:dns';
 import { EventEmitter } from 'node:events';
 import * as http from 'node:http';
 import * as https from 'node:https';
+import { PassThrough } from 'node:stream';
 import * as vscode from 'vscode';
 import { sanitizeUrl } from '../../shared/utils/error-message';
 import { ExtensionLogger, LoggingLevel } from './extension-logger';
@@ -46,20 +47,19 @@ describe('NuGetHttpClient', () => {
         if (!responseData) {
           throw new Error('Unexpected request');
         }
-        const response = new EventEmitter() as EventEmitter & {
+        const response = new PassThrough() as PassThrough & {
           statusCode: number;
           statusMessage: string;
           headers: Record<string, string>;
-          resume: jest.Mock;
         };
         response.statusCode = responseData.statusCode;
         response.statusMessage = responseData.statusMessage;
         response.headers = responseData.headers;
-        response.resume = jest.fn();
         callback(response);
         if (responseData.statusCode === 200) {
-          response.emit('data', Buffer.from(responseData.body));
-          response.emit('end');
+          response.end(Buffer.from(responseData.body));
+        } else {
+          response.end();
         }
         request.emit('close');
       });

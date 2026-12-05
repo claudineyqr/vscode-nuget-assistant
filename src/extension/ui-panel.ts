@@ -1,21 +1,15 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import ConfigPanel from './config-panel';
-import { disposeAll } from './services/disposables';
 import WebviewMessageHandler from './services/webview-message-handler';
-import { getWebviewHtml } from './webview-html';
+import { createManagedWebviewPanel, ManagedWebviewPanel } from './webview-panel-factory';
 
 export default class UiPanel {
   public static readonly currentPanels: Record<string, UiPanel | undefined> = {};
 
   private static readonly viewType = 'angular';
 
-  private readonly panel: vscode.WebviewPanel;
-  private readonly projectFileUri: vscode.Uri;
-  private readonly extensionPath: string;
-  private readonly builtAppFolder: string;
-  private readonly webviewMessageHandler: WebviewMessageHandler;
-  private readonly disposables: vscode.Disposable[] = [];
+  private readonly managed: ManagedWebviewPanel;
 
   public static createOrShow(
     extensionPath: string,
@@ -23,14 +17,12 @@ export default class UiPanel {
     outputChannel: vscode.OutputChannel,
     workspaceState: vscode.Memento
   ) {
-    const column = vscode.window.activeTextEditor ? vscode.window.activeTextEditor.viewColumn : undefined;
-
+    const column = vscode.window.activeTextEditor?.viewColumn;
     const projectFilePath = projectFileUri.fsPath;
-
     const existingPanel = UiPanel.currentPanels[projectFilePath];
 
     if (existingPanel) {
-      existingPanel.panel.reveal(column);
+      existingPanel.managed.reveal(column);
     } else {
       UiPanel.currentPanels[projectFilePath] = new UiPanel(
         extensionPath,
@@ -44,7 +36,7 @@ export default class UiPanel {
   }
 
   public static reloadAllForLanguageChange(): void {
-    Object.values(UiPanel.currentPanels).forEach((panel) => panel?.reloadForLanguageChange());
+    Object.values(UiPanel.currentPanels).forEach((panel) => panel?.managed.reload());
   }
 
   private constructor(
@@ -54,46 +46,23 @@ export default class UiPanel {
     outputChannel: vscode.OutputChannel,
     workspaceState: vscode.Memento
   ) {
-    this.extensionPath = extensionPath;
-    this.builtAppFolder = 'dist';
-    this.projectFileUri = projectFileUri;
-
-    const projectName = path.basename(this.projectFileUri.fsPath);
-    this.panel = vscode.window.createWebviewPanel(UiPanel.viewType, `NuGet Assistant: ${projectName}`, column, {
-      enableScripts: true,
-      localResourceRoots: [vscode.Uri.file(path.join(this.extensionPath, this.builtAppFolder))],
-      retainContextWhenHidden: true,
+    this.managed = createManagedWebviewPanel({
+      extensionPath,
+      viewType: UiPanel.viewType,
+      title: `NuGet Assistant: ${path.basename(projectFileUri.fsPath)}`,
+      route: 'packages',
+      column,
+      createHandler: (webview) =>
+        new WebviewMessageHandler(
+          webview,
+          projectFileUri.fsPath,
+          outputChannel,
+          workspaceState,
+          () => ConfigPanel.createOrShow(extensionPath, outputChannel)
+        ),
+      onDispose: () => {
+        UiPanel.currentPanels[projectFileUri.fsPath] = undefined;
+      },
     });
-    this.panel.iconPath = vscode.Uri.file(path.join(this.extensionPath, 'images', 'logo.png'));
-
-    this.panel.webview.html = this._getHtmlForWebview();
-
-    this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
-
-    this.webviewMessageHandler = new WebviewMessageHandler(
-      this.panel.webview,
-      this.projectFileUri.fsPath,
-      outputChannel,
-      workspaceState,
-      () => ConfigPanel.createOrShow(extensionPath, outputChannel)
-    );
-  }
-
-  private dispose() {
-    UiPanel.currentPanels[this.projectFileUri.fsPath] = undefined;
-
-    this.webviewMessageHandler.dispose();
-
-    this.panel.dispose();
-
-    disposeAll(this.disposables);
-  }
-
-  private _getHtmlForWebview(): string {
-    return getWebviewHtml(this.extensionPath, this.panel.webview, 'packages');
-  }
-
-  private reloadForLanguageChange(): void {
-    this.panel.webview.html = this._getHtmlForWebview();
   }
 }

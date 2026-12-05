@@ -12,7 +12,8 @@ export function parseXmlStrict(xml: string): ParsedXmlDocument {
       throw new Error(message);
     },
   });
-  const doc = parser.parseFromString(xml, 'application/xml');
+  const normalizedXml = xml.replace(/^\uFEFF/, '');
+  const doc = parser.parseFromString(normalizedXml, 'application/xml');
   if (parseError || !doc.documentElement) {
     throw new Error(parseError ?? 'Missing root XML element.');
   }

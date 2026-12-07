@@ -10,7 +10,11 @@ export default class ConfigPanel {
 
   private readonly managed: ManagedWebviewPanel;
 
-  public static createOrShow(extensionPath: string, outputChannel: vscode.OutputChannel): ConfigPanel | undefined {
+  public static createOrShow(
+    extensionPath: string,
+    outputChannel: vscode.OutputChannel,
+    onConfigSaved?: () => void
+  ): ConfigPanel | undefined {
     const column = vscode.window.activeTextEditor?.viewColumn;
     if (ConfigPanel.currentPanel) {
       ConfigPanel.currentPanel.managed.reveal(column);
@@ -20,7 +24,8 @@ export default class ConfigPanel {
     ConfigPanel.currentPanel = new ConfigPanel(
       extensionPath,
       column ?? vscode.ViewColumn.One,
-      outputChannel
+      outputChannel,
+      onConfigSaved
     );
     return ConfigPanel.currentPanel;
   }
@@ -32,7 +37,8 @@ export default class ConfigPanel {
   private constructor(
     extensionPath: string,
     column: vscode.ViewColumn,
-    outputChannel: vscode.OutputChannel
+    outputChannel: vscode.OutputChannel,
+    onConfigSaved?: () => void
   ) {
     this.managed = createManagedWebviewPanel({
       extensionPath,
@@ -40,7 +46,7 @@ export default class ConfigPanel {
       title: ConfigPanel.title,
       route: 'configurations',
       column,
-      createHandler: (webview) => new NuGetConfigMessageHandler(webview, outputChannel),
+      createHandler: (webview) => new NuGetConfigMessageHandler(webview, outputChannel, onConfigSaved),
       onDispose: () => {
         ConfigPanel.currentPanel = undefined;
       },

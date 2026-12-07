@@ -3,22 +3,26 @@ import * as vscode from 'vscode';
 import { disposeAll } from './services/disposables';
 import { getWebviewHtml } from './webview-html';
 
-export interface ManagedWebviewPanel {
+export interface ManagedWebviewPanel<THandler extends vscode.Disposable = vscode.Disposable> {
+  readonly handler: THandler;
   reveal(column?: vscode.ViewColumn): void;
   reload(): void;
 }
 
-export interface ManagedWebviewPanelOptions {
+export interface ManagedWebviewPanelOptions<THandler extends vscode.Disposable = vscode.Disposable> {
   extensionPath: string;
   viewType: string;
   title: string;
   route: Parameters<typeof getWebviewHtml>[2];
   column: vscode.ViewColumn;
-  createHandler: (webview: vscode.Webview) => vscode.Disposable;
+  createHandler: (webview: vscode.Webview) => THandler;
   onDispose: () => void;
+  onDidBecomeVisible?: (handler: THandler) => void;
 }
 
-export function createManagedWebviewPanel(options: ManagedWebviewPanelOptions): ManagedWebviewPanel {
+export function createManagedWebviewPanel<THandler extends vscode.Disposable = vscode.Disposable>(
+  options: ManagedWebviewPanelOptions<THandler>
+): ManagedWebviewPanel<THandler> {
   const disposables: vscode.Disposable[] = [];
   const panel = vscode.window.createWebviewPanel(options.viewType, options.title, options.column, {
     enableScripts: true,
@@ -32,6 +36,14 @@ export function createManagedWebviewPanel(options: ManagedWebviewPanelOptions): 
   const reload = (): void => {
     panel.webview.html = getWebviewHtml(options.extensionPath, panel.webview, options.route);
   };
+
+  if (options.onDidBecomeVisible) {
+    panel.onDidChangeViewState?.((event) => {
+      if (event.webviewPanel.visible) {
+        options.onDidBecomeVisible?.(handler);
+      }
+    }, null, disposables);
+  }
 
   let disposed = false;
   panel.onDidDispose(() => {
@@ -48,6 +60,7 @@ export function createManagedWebviewPanel(options: ManagedWebviewPanelOptions): 
   reload();
 
   return {
+    handler,
     reveal: (column) => panel.reveal(column),
     reload,
   };

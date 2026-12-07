@@ -145,7 +145,7 @@ export default class NuGetConfigLoader {
     applyKeyValueSection(
       section,
       sources,
-      (key) => key,
+      normalizeSourceName,
       (key, value) => (value ? { name: key, url: value, authorizationHeader: undefined } : undefined)
     );
   }
@@ -198,24 +198,25 @@ function applyKeyValueSection<T>(
   if (!section) {
     return;
   }
-  if (findDirectChildElement(section, 'clear')) {
-    target.clear();
-  }
-  for (const entry of getDirectChildElements(section, 'remove')) {
-    const key = entry.getAttribute('key');
-    if (key) {
-      target.delete(toKey(key));
-    }
-  }
-  for (const entry of getDirectChildElements(section, 'add')) {
-    const key = entry.getAttribute('key');
-    const rawValue = entry.getAttribute('value');
-    if (!key || rawValue === null) {
-      continue;
-    }
-    const mapped = toValue(key, rawValue);
-    if (mapped !== undefined) {
-      target.set(toKey(key), mapped);
+  for (const entry of getDirectChildElements(section)) {
+    const tagName = entry.tagName.toLowerCase();
+    if (tagName === 'clear') {
+      target.clear();
+    } else if (tagName === 'remove') {
+      const key = entry.getAttribute('key');
+      if (key) {
+        target.delete(toKey(key));
+      }
+    } else if (tagName === 'add') {
+      const key = entry.getAttribute('key');
+      const rawValue = entry.getAttribute('value');
+      if (!key || rawValue === null) {
+        continue;
+      }
+      const mapped = toValue(key, rawValue);
+      if (mapped !== undefined) {
+        target.set(toKey(key), mapped);
+      }
     }
   }
 }

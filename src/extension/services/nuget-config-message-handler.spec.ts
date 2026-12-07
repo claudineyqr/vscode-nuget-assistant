@@ -13,6 +13,7 @@ import NuGetConfigMessageHandler from './nuget-config-message-handler';
 describe('NuGetConfigMessageHandler', () => {
   let webview: { postMessage: jest.Mock; onDidReceiveMessage: jest.Mock };
   let outputChannel: { appendLine: jest.Mock };
+  let onConfigSaved: jest.Mock;
   let handler: NuGetConfigMessageHandler;
   let receiveMessage: ((message: unknown) => void) | undefined;
   let editor: { loadAsync: jest.Mock; saveAsync: jest.Mock };
@@ -34,9 +35,11 @@ describe('NuGetConfigMessageHandler', () => {
       }),
     };
     outputChannel = { appendLine: jest.fn() };
+    onConfigSaved = jest.fn();
     handler = new NuGetConfigMessageHandler(
       webview as never,
-      outputChannel as never
+      outputChannel as never,
+      onConfigSaved
     );
     editor = jest.mocked(NuGetConfigEditor).mock.results[0].value as {
       loadAsync: jest.Mock;
@@ -81,6 +84,7 @@ describe('NuGetConfigMessageHandler', () => {
 
     expect(editor.saveAsync).toHaveBeenCalledWith(undefined, 'C:\\NuGet.Config', sources);
     expect(webview.postMessage).toHaveBeenCalledWith({ type: 'nuget-config-saved', data: snapshot });
+    expect(onConfigSaved).toHaveBeenCalledTimes(1);
   });
 
   it('reports load and save errors to the page and the output channel', async () => {
@@ -97,6 +101,7 @@ describe('NuGetConfigMessageHandler', () => {
       .map(([message]) => (message as { error: string }).error);
     expect(errors).toEqual(['bad xml', 'invalid source']);
     expect(outputChannel.appendLine).toHaveBeenCalledTimes(2);
+    expect(onConfigSaved).not.toHaveBeenCalled();
   });
 
   it('ignores unknown commands and malformed messages', () => {

@@ -12,7 +12,8 @@ export default class NuGetConfigMessageHandler {
 
   public constructor(
     private readonly webview: vscode.Webview,
-    outputChannel: vscode.OutputChannel
+    outputChannel: vscode.OutputChannel,
+    private readonly onConfigSaved: () => void = () => undefined
   ) {
     this.logger = new ExtensionLogger(outputChannel);
     this.webview.onDidReceiveMessage((message: unknown) => this.handleMessage(message), null, this.disposables);
@@ -45,7 +46,10 @@ export default class NuGetConfigMessageHandler {
 
   private save(message: Record<string, unknown>): void {
     void this.editor.saveAsync(undefined, message['filePath'], message['sources'])
-      .then((snapshot) => this.webview.postMessage({ type: 'nuget-config-saved', data: snapshot }))
+      .then((snapshot) => {
+        this.webview.postMessage({ type: 'nuget-config-saved', data: snapshot });
+        this.onConfigSaved();
+      })
       .catch((error) => this.reportError('Error saving the NuGet configuration', error));
   }
 

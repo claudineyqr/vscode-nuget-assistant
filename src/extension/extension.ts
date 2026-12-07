@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import * as quickPick from './services/quick-pick';
 import { ProjectFileEditor, type PackageVersionUpdate } from './services/project-file-editor';
@@ -12,6 +13,11 @@ export function activate(context: vscode.ExtensionContext) {
       if (event.affectsConfiguration('nuget-assistant.language')) {
         UiPanel.reloadAllForLanguageChange();
         ConfigPanel.reloadAllForLanguageChange();
+      }
+    }),
+    vscode.workspace.onDidSaveTextDocument((document) => {
+      if (isNuGetConfigFilePath(document.uri.fsPath)) {
+        UiPanel.reloadAllSources();
       }
     }),
     vscode.commands.registerCommand('nuget-assistant.managePackages', (uri: vscode.Uri) => {
@@ -33,7 +39,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('nuget-assistant.manageConfigurationsPalette', () => {
-      ConfigPanel.createOrShow(context.extensionPath, outputChannel);
+      ConfigPanel.createOrShow(context.extensionPath, outputChannel, () => UiPanel.reloadAllSources());
     })
   );
 
@@ -62,4 +68,19 @@ export function activate(context: vscode.ExtensionContext) {
       }
     ));
   }
+}
+
+function isNuGetConfigFilePath(filePath: string): boolean {
+  const fileName = path.basename(filePath).toLowerCase();
+  if (fileName === 'nuget.config') {
+    return true;
+  }
+  if (!fileName.endsWith('.config')) {
+    return false;
+  }
+  const parentDir = path.dirname(filePath);
+  return (
+    path.basename(parentDir).toLowerCase() === 'config' &&
+    path.basename(path.dirname(parentDir)).toLowerCase() === 'nuget'
+  );
 }

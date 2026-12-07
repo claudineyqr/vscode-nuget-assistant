@@ -246,4 +246,71 @@ describe('WebviewMessageHandler', () => {
     unreadable.solutionLoader.readProjectPaths.mockImplementation(() => { throw new Error('broken solution'); });
     expect(unreadable.getValidatedProjectPaths({ projectPaths: [appPath] })).toEqual([]);
   });
+
+  it('reloads sources on demand, skips unchanged visibility syncs, and ignores stale loads', async () => {
+    const webview = { postMessage: jest.fn() };
+    const workspaceState = { get: jest.fn(() => undefined), update: jest.fn() };
+    const logger = { log: jest.fn(), logHandledError: jest.fn() };
+    const initialSource = { name: 'nuget.org', url: 'https://api.nuget.org/v3/index.json', authorizationHeader: undefined };
+    const addedSource = { name: 'NewFeed', url: sourceUrl, authorizationHeader: undefined };
+    const nuGetConfigLoader = {
+      loadAsync: jest.fn(),
+    };
+    const handler = Object.assign(Object.create(WebviewMessageHandler.prototype), {
+      projectFilePath: path.resolve('workspace', 'demo.csproj'),
+      configuredSources: [],
+      nuGetConfigLoader,
+      workspaceState,
+      webview,
+      logger,
+    }) as {
+      reloadSources(): void;
+      syncSourcesIfChanged(): void;
+    };
+
+    nuGetConfigLoader.loadAsync.mockResolvedValueOnce([initialSource]);
+    handler.reloadSources();
+    await Promise.resolve();
+    expect(webview.postMessage).toHaveBeenCalledTimes(1);
+
+    webview.postMessage.mockClear();
+    nuGetConfigLoader.loadAsync.mockResolvedValueOnce([initialSource]);
+    handler.syncSourcesIfChanged();
+    await Promise.resolve();
+    expect(webview.postMessage).not.toHaveBeenCalled();
+
+    nuGetConfigLoader.loadAsync.mockResolvedValueOnce([initialSource, addedSource]);
+    handler.syncSourcesIfChanged();
+    await Promise.resolve();
+    expect(webview.postMessage).toHaveBeenCalledWith({
+      type: 'sources',
+      data: [initialSource, addedSource],
+      selectedSourceUrl: undefined,
+    });
+
+    webview.postMessage.mockClear();
+    const showError = jest.spyOn(vscode.window, 'showErrorMessage');
+    showError.mockClear();
+    nuGetConfigLoader.loadAsync.mockRejectedValueOnce(new Error('temporary parse error'));
+    handler.syncSourcesIfChanged();
+    await Promise.resolve();
+    expect(showError).not.toHaveBeenCalled();
+    expect(webview.postMessage).not.toHaveBeenCalled();
+
+    let resolveStale!: (value: Array<typeof initialSource>) => void;
+    const stalePromise = new Promise<Array<typeof initialSource>>((resolve) => { resolveStale = resolve; });
+    nuGetConfigLoader.loadAsync.mockReturnValueOnce(stalePromise);
+    nuGetConfigLoader.loadAsync.mockResolvedValueOnce([initialSource]);
+    handler.reloadSources();
+    handler.reloadSources();
+    await Promise.resolve();
+    resolveStale([initialSource, addedSource]);
+    await Promise.resolve();
+    expect(webview.postMessage).toHaveBeenCalledTimes(1);
+    expect(webview.postMessage).toHaveBeenCalledWith({
+      type: 'sources',
+      data: [initialSource],
+      selectedSourceUrl: undefined,
+    });
+  });
 });

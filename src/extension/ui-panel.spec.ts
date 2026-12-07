@@ -1,6 +1,10 @@
 jest.mock('./services/webview-message-handler', () => ({
   __esModule: true,
-  default: jest.fn().mockImplementation(() => ({ dispose: jest.fn() })),
+  default: jest.fn().mockImplementation(() => ({
+    dispose: jest.fn(),
+    reloadSources: jest.fn(),
+    syncSourcesIfChanged: jest.fn(),
+  })),
 }));
 jest.mock('node:fs', () => ({
   ...jest.requireActual('node:fs'),
@@ -10,6 +14,7 @@ jest.mock('node:fs', () => ({
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import ConfigPanel from './config-panel';
 import WebviewMessageHandler from './services/webview-message-handler';
 import UiPanel from './ui-panel';
 
@@ -21,11 +26,13 @@ describe('UiPanel', () => {
   };
 
   let panelDisposed: (() => void) | undefined;
+  let viewStateChanged: ((event: { webviewPanel: { visible: boolean } }) => void) | undefined;
   let webviewPanel: {
     webview: { html: string; cspSource: string; asWebviewUri: jest.Mock; onDidReceiveMessage: jest.Mock };
     reveal: jest.Mock;
     dispose: jest.Mock;
     onDidDispose: jest.Mock;
+    onDidChangeViewState: jest.Mock;
     iconPath?: unknown;
   };
   let webview: { html: string; cspSource: string; asWebviewUri: jest.Mock; onDidReceiveMessage: jest.Mock };
@@ -35,6 +42,7 @@ describe('UiPanel', () => {
   beforeEach(() => {
     descriptors.length = 0;
     panelDisposed = undefined;
+    viewStateChanged = undefined;
     Object.keys(UiPanel.currentPanels).forEach((key) => delete UiPanel.currentPanels[key]);
     jest.clearAllMocks();
 
@@ -53,6 +61,13 @@ describe('UiPanel', () => {
         disposables.push({ dispose: jest.fn() });
         return { dispose: jest.fn() };
       }),
+      onDidChangeViewState: jest.fn(
+        (callback: (event: { webviewPanel: { visible: boolean } }) => void, _thisArg: unknown, disposables: vscode.Disposable[]) => {
+          viewStateChanged = callback;
+          disposables.push({ dispose: jest.fn() });
+          return { dispose: jest.fn() };
+        }
+      ),
     };
     createWebviewPanel = jest.fn(() => webviewPanel);
 
@@ -95,10 +110,44 @@ describe('UiPanel', () => {
     expect(readFile).toHaveBeenCalledWith(expect.stringContaining('dist'), { encoding: 'utf8' });
   });
 
-  it('wires the gear button to the configurations tab opener', () => {
-    UiPanel.createOrShow('/extension', { fsPath: '/repo/App.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
+  it('wires the gear button to the configurations tab opener and reloads sources after saving', () => {
+    const createConfigPanel = jest.spyOn(ConfigPanel, 'createOrShow').mockReturnValue(undefined);
+    const reloadAllSources = jest.spyOn(UiPanel, 'reloadAllSources');
+    const outputChannel = {} as vscode.OutputChannel;
 
-    expect(jest.mocked(WebviewMessageHandler).mock.calls[0][4]).toEqual(expect.any(Function));
+    UiPanel.createOrShow('/extension', { fsPath: '/repo/App.csproj' } as vscode.Uri, outputChannel, {} as vscode.Memento);
+
+    const openConfig = jest.mocked(WebviewMessageHandler).mock.calls[0][4] as () => void;
+    openConfig();
+
+    expect(createConfigPanel).toHaveBeenCalledWith('/extension', outputChannel, expect.any(Function));
+    const onConfigSaved = createConfigPanel.mock.calls[0][2];
+    onConfigSaved?.();
+    expect(reloadAllSources).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads sources for all open panels and syncs changed sources when a panel becomes visible', () => {
+    UiPanel.createOrShow('/extension', { fsPath: '/repo/First.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
+    UiPanel.createOrShow('/extension', { fsPath: '/repo/Second.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
+    const firstHandler = jest.mocked(WebviewMessageHandler).mock.results[0].value as {
+      reloadSources: jest.Mock;
+      syncSourcesIfChanged: jest.Mock;
+    };
+    const secondHandler = jest.mocked(WebviewMessageHandler).mock.results[1].value as {
+      reloadSources: jest.Mock;
+      syncSourcesIfChanged: jest.Mock;
+    };
+
+    UiPanel.reloadAllSources();
+
+    expect(firstHandler.reloadSources).toHaveBeenCalledTimes(1);
+    expect(secondHandler.reloadSources).toHaveBeenCalledTimes(1);
+
+    viewStateChanged?.({ webviewPanel: { visible: false } });
+    expect(secondHandler.syncSourcesIfChanged).not.toHaveBeenCalled();
+
+    viewStateChanged?.({ webviewPanel: { visible: true } });
+    expect(secondHandler.syncSourcesIfChanged).toHaveBeenCalledTimes(1);
   });
 
   it('reveals an existing panel for the same project and disposes its handler when closed', () => {

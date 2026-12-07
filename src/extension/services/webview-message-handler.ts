@@ -28,6 +28,7 @@ export default class WebviewMessageHandler {
   private readonly httpClient: NuGetHttpClient;
   private readonly packageOperations: PackageOperationRunner;
   private configuredSources: PackageSource[] = [];
+  private configurationLoadVersion = 0;
 
   public constructor(
     private readonly webview: vscode.Webview,
@@ -65,6 +66,14 @@ export default class WebviewMessageHandler {
     this.taskManager.dispose();
     this.httpClient.cancelAll();
     disposeAll(this.disposables);
+  }
+
+  public reloadSources(): void {
+    this.loadConfiguration();
+  }
+
+  public syncSourcesIfChanged(): void {
+    this.loadConfiguration({ onlyIfChanged: true, silentErrors: true });
   }
 
   private handleMessage(message: unknown): void {
@@ -162,17 +171,28 @@ export default class WebviewMessageHandler {
     }
   }
 
-  private loadConfiguration(): void {
-    this.configuredSources = [];
+  private loadConfiguration(options: { onlyIfChanged?: boolean; silentErrors?: boolean } = {}): void {
+    const loadVersion = (this.configurationLoadVersion ?? 0) + 1;
+    this.configurationLoadVersion = loadVersion;
+    const previousSources = this.configuredSources;
+    if (!options.onlyIfChanged) {
+      this.configuredSources = [];
+    }
     this.logger.log(`Loading sources for ${this.projectFilePath}`);
     this.nuGetConfigLoader
       .loadAsync(this.projectFilePath)
       .then((sources) => {
+        if (loadVersion !== this.configurationLoadVersion) {
+          return;
+        }
         const safeSources = sources.filter((source) => parseHttpUrl(source.url));
-        this.configuredSources = safeSources;
         if (safeSources.length !== sources.length) {
           this.logger.log(`Skipped ${sources.length - safeSources.length} NuGet source(s) with unsupported protocols or credentials in the URL.`);
         }
+        if (options.onlyIfChanged && arePackageSourcesEqual(previousSources, safeSources)) {
+          return;
+        }
+        this.configuredSources = safeSources;
         const selectedSourceUrl = this.resolvePreferredSourceUrl(safeSources);
         const message: ExtensionMessage = {
           type: 'sources',
@@ -182,9 +202,14 @@ export default class WebviewMessageHandler {
         this.webview.postMessage(message);
       })
       .catch((error) => {
+        if (loadVersion !== this.configurationLoadVersion) {
+          return;
+        }
         const details = formatErrorMessage(error);
         this.logger.logHandledError(`Error loading NuGet.Config: ${details}`, error);
-        vscode.window.showErrorMessage(localize('error.loadNugetConfig', details));
+        if (!options.silentErrors) {
+          vscode.window.showErrorMessage(localize('error.loadNugetConfig', details));
+        }
       });
   }
 
@@ -212,4 +237,18 @@ export default class WebviewMessageHandler {
     }
     await this.workspaceState.update(WebviewMessageHandler.selectedSourceKey, sourceUrl);
   }
+}
+
+function arePackageSourcesEqual(left: PackageSource[], right: PackageSource[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+  return left.every((source, index) => {
+    const other = right[index];
+    return (
+      source.name === other.name &&
+      source.url === other.url &&
+      source.authorizationHeader === other.authorizationHeader
+    );
+  });
 }

@@ -9,7 +9,7 @@ export default class UiPanel {
 
   private static readonly viewType = 'angular';
 
-  private readonly managed: ManagedWebviewPanel;
+  private readonly managed: ManagedWebviewPanel<WebviewMessageHandler>;
 
   public static createOrShow(
     extensionPath: string,
@@ -39,6 +39,10 @@ export default class UiPanel {
     Object.values(UiPanel.currentPanels).forEach((panel) => panel?.managed.reload());
   }
 
+  public static reloadAllSources(): void {
+    Object.values(UiPanel.currentPanels).forEach((panel) => panel?.managed.handler.reloadSources());
+  }
+
   private constructor(
     extensionPath: string,
     column: vscode.ViewColumn,
@@ -58,8 +62,9 @@ export default class UiPanel {
           projectFileUri.fsPath,
           outputChannel,
           workspaceState,
-          () => ConfigPanel.createOrShow(extensionPath, outputChannel)
+          () => ConfigPanel.createOrShow(extensionPath, outputChannel, () => UiPanel.reloadAllSources())
         ),
+      onDidBecomeVisible: (handler) => handler.syncSourcesIfChanged(),
       onDispose: () => {
         UiPanel.currentPanels[projectFileUri.fsPath] = undefined;
       },

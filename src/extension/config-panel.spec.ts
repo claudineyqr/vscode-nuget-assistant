@@ -94,13 +94,14 @@ describe('ConfigPanel', () => {
   });
 
   it('creates the handler without any project path and reuses the single panel', () => {
-    ConfigPanel.createOrShow('/extension', {} as vscode.OutputChannel);
+    const onConfigSaved = jest.fn();
+    ConfigPanel.createOrShow('/extension', {} as vscode.OutputChannel, onConfigSaved);
     const handlerConstructor = jest.mocked(NuGetConfigMessageHandler);
     const handler = handlerConstructor.mock.results[0].value as { dispose: jest.Mock };
 
-    const panel = ConfigPanel.createOrShow('/extension', {} as vscode.OutputChannel);
+    const panel = ConfigPanel.createOrShow('/extension', {} as vscode.OutputChannel, onConfigSaved);
 
-    expect(handlerConstructor.mock.calls[0]).toHaveLength(2);
+    expect(handlerConstructor.mock.calls[0]).toEqual([webviewPanel.webview, {}, onConfigSaved]);
     expect(panel).toBe(ConfigPanel.currentPanel);
     expect(createWebviewPanel).toHaveBeenCalledTimes(1);
     expect(webviewPanel.reveal).toHaveBeenCalledWith(2);

@@ -113,7 +113,7 @@ Sources are loaded from the following locations, in order:
 
 ### Editing Configuration Files
 
-Select the gear button next to the package source selector to manage the configuration file directly. This opens a separate **Nuget Assistant: Configurations** tab, independent of the package management page, where you can add, edit, remove, disable, and enable package sources, as well as configure credentials for private feeds. Use **Cancel** to discard unsaved edits and reload the file, or close the tab when you are finished.
+Select the gear button next to the package source selector to manage the configuration file directly. This opens a separate **NuGet Assistant: Manage NuGet Configurations** tab, independent of the package management page, where you can add, edit, remove, disable, and enable package sources, as well as configure credentials for private feeds. Use **Cancel** to discard unsaved edits and reload the file, or close the tab when you are finished.
 
 - Saved `ClearTextPassword` values are loaded into the source editor (masked by default with a toggle to show or hide the password).
 - Changes are saved only to the selected file, and unrelated configuration sections are preserved.

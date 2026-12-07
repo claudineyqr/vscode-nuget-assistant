@@ -22,6 +22,7 @@ describe('ConfigPanel', () => {
 
   let panelDisposed: (() => void) | undefined;
   let webviewPanel: {
+    title: string;
     webview: { html: string; cspSource: string; asWebviewUri: jest.Mock; onDidReceiveMessage: jest.Mock };
     reveal: jest.Mock;
     dispose: jest.Mock;
@@ -38,6 +39,7 @@ describe('ConfigPanel', () => {
     jest.clearAllMocks();
 
     webviewPanel = {
+      title: '',
       webview: {
         html: '',
         cspSource: 'vscode-webview://resource',
@@ -79,7 +81,7 @@ describe('ConfigPanel', () => {
 
     expect(createWebviewPanel).toHaveBeenCalledWith(
       'nuget-assistant-configurations',
-      'Nuget Assistant: Configurations',
+      'NuGet Assistant: Gerenciar configurações do NuGet',
       2,
       expect.objectContaining({
         enableScripts: true,
@@ -87,6 +89,7 @@ describe('ConfigPanel', () => {
         localResourceRoots: [expect.objectContaining({ fsPath: path.join('/extension', 'dist') })],
       })
     );
+    expect(webviewPanel.title).toBe('NuGet Assistant: Gerenciar configurações do NuGet');
     expect(webviewPanel.iconPath).toEqual(expect.objectContaining({ fsPath: path.join('/extension', 'images', 'logo.png') }));
     expect(webviewPanel.webview.html).toContain('<meta name="nuget-assistant-route" content="configurations">');
     expect(webviewPanel.webview.html).toContain('<html lang="pt-BR">');
@@ -113,12 +116,19 @@ describe('ConfigPanel', () => {
     expect(ConfigPanel.currentPanel).toBeUndefined();
   });
 
-  it('reloads the open configuration tab when the language changes', () => {
+  it('reloads the open configuration tab and updates its title when the language changes', () => {
     ConfigPanel.createOrShow('/extension', {} as vscode.OutputChannel);
     readFile.mockClear();
 
+    defineMock(vscode.workspace, 'getConfiguration', jest.fn(() => ({ get: () => 'en-US' })));
     ConfigPanel.reloadAllForLanguageChange();
 
     expect(readFile).toHaveBeenCalledTimes(1);
+    expect(webviewPanel.title).toBe('NuGet Assistant: Manage NuGet Configurations');
+
+    defineMock(vscode.workspace, 'getConfiguration', jest.fn(() => ({ get: () => 'zh-CN' })));
+    ConfigPanel.reloadAllForLanguageChange();
+
+    expect(webviewPanel.title).toBe('NuGet Assistant: 管理 NuGet 配置');
   });
 });

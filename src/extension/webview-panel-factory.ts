@@ -12,7 +12,7 @@ export interface ManagedWebviewPanel<THandler extends vscode.Disposable = vscode
 export interface ManagedWebviewPanelOptions<THandler extends vscode.Disposable = vscode.Disposable> {
   extensionPath: string;
   viewType: string;
-  title: string;
+  title: string | (() => string);
   route: Parameters<typeof getWebviewHtml>[2];
   column: vscode.ViewColumn;
   createHandler: (webview: vscode.Webview) => THandler;
@@ -24,7 +24,8 @@ export function createManagedWebviewPanel<THandler extends vscode.Disposable = v
   options: ManagedWebviewPanelOptions<THandler>
 ): ManagedWebviewPanel<THandler> {
   const disposables: vscode.Disposable[] = [];
-  const panel = vscode.window.createWebviewPanel(options.viewType, options.title, options.column, {
+  const resolveTitle = (): string => (typeof options.title === 'function' ? options.title() : options.title);
+  const panel = vscode.window.createWebviewPanel(options.viewType, resolveTitle(), options.column, {
     enableScripts: true,
     localResourceRoots: [vscode.Uri.file(path.join(options.extensionPath, 'dist'))],
     retainContextWhenHidden: true,
@@ -34,6 +35,7 @@ export function createManagedWebviewPanel<THandler extends vscode.Disposable = v
   const handler = options.createHandler(panel.webview);
 
   const reload = (): void => {
+    panel.title = resolveTitle();
     panel.webview.html = getWebviewHtml(options.extensionPath, panel.webview, options.route);
   };
 

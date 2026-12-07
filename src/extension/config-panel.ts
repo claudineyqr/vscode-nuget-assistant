@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { localize } from './services/localization';
 import NuGetConfigMessageHandler from './services/nuget-config-message-handler';
 import { createManagedWebviewPanel, ManagedWebviewPanel } from './webview-panel-factory';
 
@@ -6,7 +7,6 @@ export default class ConfigPanel {
   public static currentPanel: ConfigPanel | undefined = undefined;
 
   private static readonly viewType = 'nuget-assistant-configurations';
-  private static readonly title = 'Nuget Assistant: Configurations';
 
   private readonly managed: ManagedWebviewPanel;
 
@@ -43,7 +43,7 @@ export default class ConfigPanel {
     this.managed = createManagedWebviewPanel({
       extensionPath,
       viewType: ConfigPanel.viewType,
-      title: ConfigPanel.title,
+      title: () => localize('command.manageConfigurations'),
       route: 'configurations',
       column,
       createHandler: (webview) => new NuGetConfigMessageHandler(webview, outputChannel, onConfigSaved),

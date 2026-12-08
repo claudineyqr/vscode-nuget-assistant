@@ -35,6 +35,8 @@ Manage your user-level NuGet configuration files without needing a project or so
 2. Add, edit, reorder, enable/disable, or remove package sources and manage private feed credentials.
 3. Select **Save** to apply your changes—all open NuGet Assistant tabs automatically refresh their available package sources.
 
+![Manage NuGet Configurations](docs/instructions/manage-nuget-configurations.webp)
+
 ### Command Palette
 
 All NuGet Assistant commands are available from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) by searching for `NuGet Assistant`:

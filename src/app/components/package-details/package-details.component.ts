@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, Inject, LOCALE_ID, OnInit } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { Project } from '../../../shared/models/project';
 import { PackageRowModel } from '../../models/package-row-model';
 import { CatalogEntry } from '../../models/package-meta';
 import { PackageManagerService } from '../../services/package-manager.service';
@@ -35,7 +36,7 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
   public readonly updateLabel = $localize`:@@packageDetails.update.button:Update`;
   public package: PackageRowModel | null = null;
   public isLoading = false;
-  public projectsCount = 0;
+  public projects: Project[] = [];
   public selectedProjectPaths: string[] = [];
   private currentSelectedPackageId: string | null = null;
   private currentCategory = Category.Browse;
@@ -43,16 +44,52 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
 
   public selectedVersion = new FormControl<CatalogEntry | undefined>(undefined, { nonNullable: true });
 
+  public get projectsCount(): number {
+    return this.projects.length;
+  }
+
   public get selectedVersionObject(): CatalogEntry | undefined {
     return this.selectedVersion.value;
   }
 
   public get isSelectedVersionInstalled(): boolean {
-    return this.package?.isInstalled === true && this.selectedVersionObject?.version === this.package.installedVersion;
+    const selectedVersion = this.selectedVersionObject?.version;
+    if (!this.package || !selectedVersion) {
+      return false;
+    }
+    if (this.projects.length > 1) {
+      const selectedProjects = this.getSelectedProjects();
+      return (
+        selectedProjects.length > 0 &&
+        selectedProjects.every((project) => this.getInstalledVersionForProject(project) === selectedVersion)
+      );
+    }
+    return this.package.isInstalled === true && selectedVersion === this.package.installedVersion;
+  }
+
+  public get isUpdateAction(): boolean {
+    if (!this.package) {
+      return false;
+    }
+    if (this.projects.length > 1) {
+      const selectedVersion = this.selectedVersionObject?.version;
+      const selectedProjects = this.getSelectedProjects();
+      if (!selectedProjects.length) {
+        return this.package.isInstalled;
+      }
+      if (this.isSelectedVersionInstalled) {
+        return true;
+      }
+      return selectedProjects.some((project) => {
+        const installedVersion = this.getInstalledVersionForProject(project);
+        return installedVersion !== undefined && installedVersion !== selectedVersion;
+      });
+    }
+    return this.package.isInstalled;
   }
 
   public get hasProjectSelected(): boolean {
-    return this.projectsCount <= 1 || this.selectedProjectPaths.length > 0;
+    return this.projects.length <= 1 || this.selectedProjectPaths.length > 0;
   }
 
   public get reportAbuseUrl(): string | undefined {
@@ -83,7 +120,7 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.subscriptions.add(this.packageManager.currentProjects.subscribe((projects) => (this.projectsCount = projects.length)));
+    this.subscriptions.add(this.packageManager.currentProjects.subscribe((projects) => (this.projects = projects)));
     this.subscriptions.add(this.packageManager.selectedProjectPaths.subscribe((paths) => (this.selectedProjectPaths = paths)));
     this.listenForCurrentSelectedPackageId();
     this.listenForCurrentCategory();
@@ -91,7 +128,7 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
   }
 
   public install(): void {
-    this.packageManager.installPackage(this.package, this.selectedVersionObject?.version ?? '', this.package?.isInstalled ? 'update' : 'install');
+    this.packageManager.installPackage(this.package, this.selectedVersionObject?.version ?? '', this.isUpdateAction ? 'update' : 'install');
   }
 
   public uninstall(): void {
@@ -133,5 +170,17 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
 
   private updateLoadingState(): void {
     this.isLoading = this.currentSelectedPackageId !== null && this.package === null;
+  }
+
+  private getSelectedProjects(): Project[] {
+    return this.projects.filter((project) => this.selectedProjectPaths.includes(project.fsPath));
+  }
+
+  private getInstalledVersionForProject(project: Project): string | undefined {
+    const packageId = this.package?.id.toLowerCase();
+    if (!packageId) {
+      return undefined;
+    }
+    return project.packages.find((installedPackage) => installedPackage.id.toLowerCase() === packageId)?.version;
   }
 }

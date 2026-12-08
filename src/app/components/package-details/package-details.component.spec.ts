@@ -141,6 +141,75 @@ describe('PackageDetailsComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Installed version is deprecated.');
     expect(fixture.nativeElement.querySelector('app-package-details-vulnerabilities')).not.toBeNull();
   });
+
+  it('enables the install action in solution mode when selecting a project that does not have the selected version', async () => {
+    const installedVersion = createVersion('1.0.0');
+    const latestVersion = createVersion('2.0.0');
+    const selectedPackage: PackageRowModel = {
+      id: 'Hangfire.InMemory',
+      version: '2.0.0',
+      description: 'In-memory job storage',
+      authors: 'Example',
+      iconUrl: '',
+      verified: false,
+      installedVersion: '1.0.0',
+      installedProjectPaths: ['/sln/Api.csproj', '/sln/Worker.csproj'],
+      isInstalled: true,
+      isOutdated: true,
+      sourceUrl: 'https://packages.example.test/v3/index.json',
+      versions: [latestVersion, installedVersion],
+    };
+    const projects = [
+      { name: 'Api.csproj', fsPath: '/sln/Api.csproj', packages: [{ id: 'Hangfire.InMemory', version: '1.0.0' }] },
+      { name: 'Domain.csproj', fsPath: '/sln/Domain.csproj', packages: [] },
+      { name: 'Worker.csproj', fsPath: '/sln/Worker.csproj', packages: [{ id: 'Hangfire.InMemory', version: '1.0.0' }] },
+    ];
+    const selectedProjectPaths = new BehaviorSubject<string[]>(['/sln/Api.csproj', '/sln/Worker.csproj']);
+    const packageManagerMock = {
+      currentSelectedPackage: new BehaviorSubject<PackageRowModel | null>(selectedPackage),
+      currentSelectedPackageId: new BehaviorSubject<string | null>(selectedPackage.id),
+      currentProjects: new BehaviorSubject(projects),
+      selectedProjectPaths,
+      currentCategory: of(Category.Installed),
+      prepareProjectSelection: jest.fn(),
+      installPackage: jest.fn(),
+      setSelectedProjectPaths: jest.fn(),
+    };
+    await TestBed.configureTestingModule({
+      imports: [PackageDetailsComponent],
+      providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
+    }).compileComponents();
+    TestBed.inject(FaIconLibrary).addIconPacks(fas);
+    const fixture = TestBed.createComponent(PackageDetailsComponent);
+
+    fixture.detectChanges();
+
+    const getActionButton = (): HTMLButtonElement =>
+      fixture.nativeElement.querySelector('.version-selection button.bg-vscode-accent') as HTMLButtonElement;
+
+    expect(getActionButton().disabled).toBe(true);
+    expect(getActionButton().textContent?.trim()).toBe('Update');
+
+    selectedProjectPaths.next(['/sln/Api.csproj', '/sln/Domain.csproj', '/sln/Worker.csproj']);
+    fixture.detectChanges();
+
+    expect(getActionButton().disabled).toBe(false);
+    expect(getActionButton().textContent?.trim()).toBe('Install');
+
+    getActionButton().click();
+    expect(packageManagerMock.installPackage).toHaveBeenCalledWith(selectedPackage, '1.0.0', 'install');
+
+    fixture.componentInstance.selectedVersion.setValue(latestVersion);
+    fixture.detectChanges();
+
+    expect(getActionButton().disabled).toBe(false);
+    expect(getActionButton().textContent?.trim()).toBe('Update');
+
+    selectedProjectPaths.next([]);
+    fixture.detectChanges();
+
+    expect(getActionButton().disabled).toBe(true);
+  });
 });
 
 function createVersion(version: string, deprecation?: CatalogEntry['deprecation'], licenseUrl = ''): CatalogEntry {

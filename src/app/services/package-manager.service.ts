@@ -270,7 +270,9 @@ export class PackageManagerService {
     if (packageToInstall === null) {
       return;
     }
-    this.vscodeService.postMessage(this.mapPackageToInstallMessage(packageToInstall, version, undefined, operation));
+    const targetVersion = version ?? packageToInstall.version;
+    const targetProjectPaths = this.getTargetProjectPathsForInstall(packageToInstall.id, targetVersion);
+    this.vscodeService.postMessage(this.mapPackageToInstallMessage(packageToInstall, version, targetProjectPaths, operation));
   }
 
   public installPackages(packagesToInstall: PackageRowModel[]): void {
@@ -452,6 +454,24 @@ export class PackageManagerService {
 
   private getProjectPathsForMessage(projectPaths: string[]): string[] | undefined {
     return this._currentProjects.value.length > 1 ? projectPaths : undefined;
+  }
+
+  private getTargetProjectPathsForInstall(packageId: string, targetVersion: string): string[] | undefined {
+    if (this._currentProjects.value.length <= 1) {
+      return undefined;
+    }
+    const normalizedId = packageId.toLowerCase();
+    const selectedPaths = new Set(this._selectedProjectPaths.value);
+    const pathsToChange = this._currentProjects.value
+      .filter((project) => {
+        if (!selectedPaths.has(project.fsPath)) {
+          return false;
+        }
+        const installed = project.packages.find((pkg) => pkg.id.toLowerCase() === normalizedId);
+        return installed?.version !== targetVersion;
+      })
+      .map((project) => project.fsPath);
+    return pathsToChange.length > 0 ? pathsToChange : this._selectedProjectPaths.value;
   }
 }
 

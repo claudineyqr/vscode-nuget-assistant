@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { Observable } from 'rxjs';
+import { NuGetHttpResponseMessage } from '../../shared/models/extension-message';
 import { NuGetHttpRequestMessage, UIMessage } from '../../shared/models/ui-message';
 import { formatErrorMessage } from '../../shared/utils/error-message';
 
@@ -27,13 +28,14 @@ export class VscodeService {
         if (event.origin !== globalThis.location.origin) {
           return;
         }
-        const response = event.data;
+        const response = event.data as Partial<NuGetHttpResponseMessage> | undefined;
         if (response?.type !== 'nuget-http-response' || response.requestId !== requestId) {
           return;
         }
         window.removeEventListener('message', onMessage);
-        if (response.error || response.statusCode < 200 || response.statusCode >= 300) {
-          const status = response.statusCode ? `HTTP ${response.statusCode} ${response.statusMessage ?? ''}`.trim() : 'network error';
+        const statusCode = response.statusCode;
+        if (response.error || (statusCode !== undefined && (statusCode < 200 || statusCode >= 300))) {
+          const status = statusCode ? `HTTP ${statusCode} ${response.statusMessage ?? ''}`.trim() : 'network error';
           subscriber.error(new Error(`${status}: ${formatErrorMessage(response.error ?? 'request failed')}`));
           return;
         }

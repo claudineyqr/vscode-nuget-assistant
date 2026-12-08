@@ -11,15 +11,11 @@ jest.mock('vscode', () => ({
 }), { virtual: true });
 
 import * as vscode from 'vscode';
-import WebviewMessageHandler from './webview-message-handler';
+import { PackageOperationRunner } from './package-operation-runner';
 
-describe('WebviewMessageHandler task presentation', () => {
+describe('PackageOperationRunner task presentation', () => {
   const getConfiguration = vscode.workspace.getConfiguration as jest.Mock;
-  const handler = Object.assign(Object.create(WebviewMessageHandler.prototype), {
-    taskName: 'nuget-assistant',
-  }) as {
-    createTask(command: string, args: never[]): { presentationOptions: unknown };
-  };
+  const runner = new PackageOperationRunner({} as never, {} as never, {} as never, () => []);
 
   beforeEach(() => {
     getConfiguration.mockReset();
@@ -28,7 +24,7 @@ describe('WebviewMessageHandler task presentation', () => {
   it('always reveals the terminal when the setting is enabled', () => {
     getConfiguration.mockReturnValue({ get: () => true });
 
-    const task = handler.createTask('add', []);
+    const task = runner.createTask('add', []);
 
     expect(task.presentationOptions).toEqual({ reveal: 1, focus: false });
   });
@@ -36,7 +32,7 @@ describe('WebviewMessageHandler task presentation', () => {
   it('silently runs the task when the setting is disabled', () => {
     getConfiguration.mockReturnValue({ get: () => false });
 
-    const task = handler.createTask('add', []);
+    const task = runner.createTask('add', []);
 
     expect(task.presentationOptions).toEqual({ reveal: 2, focus: false });
   });
@@ -44,7 +40,7 @@ describe('WebviewMessageHandler task presentation', () => {
   it('defaults to silent when the setting is missing', () => {
     getConfiguration.mockReturnValue({ get: (_key: string, defaultValue: boolean) => defaultValue });
 
-    const task = handler.createTask('add', []);
+    const task = runner.createTask('add', []);
 
     expect(task.presentationOptions).toEqual({ reveal: 2, focus: false });
   });

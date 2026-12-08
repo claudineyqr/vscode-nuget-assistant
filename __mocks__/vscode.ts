@@ -24,6 +24,16 @@ export const Uri = {
   }),
 };
 
+export const Disposable = {
+  from: jest.fn((...items: Array<{ dispose(): unknown }>) => ({
+    dispose: () => {
+      for (const item of items) {
+        item.dispose();
+      }
+    },
+  })),
+};
+
 export const l10n = {
   t: jest.fn((message: string, ...args: unknown[]) => message.replace(/\{(\d+)\}/g, (_match, index: string) => String(args[Number(index)] ?? ''))),
 };
@@ -33,5 +43,6 @@ export default {
   window,
   tasks,
   Uri,
+  Disposable,
   l10n,
 };

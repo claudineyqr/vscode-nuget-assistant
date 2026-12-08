@@ -3,22 +3,14 @@ jest.mock('vscode', () => ({
 }), { virtual: true });
 
 import * as vscode from 'vscode';
+import { ExtensionLogger } from './extension-logger';
 import WebviewMessageHandler from './webview-message-handler';
 
-describe('WebviewMessageHandler logging levels', () => {
+describe('ExtensionLogger logging levels', () => {
   let level: string | undefined;
   let bodyLimitKb: unknown;
   let appendLine: jest.Mock;
-  let handler: {
-    handleMessage(message: unknown): void;
-    log(message: string): void;
-    logError(message: string): void;
-    logHttpResponse(statusCode: number, sanitizedUrl: string): void;
-    logHttpDebug(message: string): void;
-    getDebugResponseBodyLimitKb(): number;
-    truncateResponseBody(body: string): { text: string; truncated: boolean; byteLength: number; limitKb: number };
-    formatDebugResponse(statusCode: number, statusMessage: string | undefined, url: string, durationMs: number, body: string): string;
-  };
+  let logger: ExtensionLogger;
 
   beforeEach(() => {
     level = undefined;
@@ -35,25 +27,23 @@ describe('WebviewMessageHandler logging levels', () => {
         return defaultValue;
       }),
     });
-    handler = Object.assign(Object.create(WebviewMessageHandler.prototype), {
-      outputChannel: { appendLine },
-    });
+    logger = new ExtensionLogger({ appendLine } as unknown as vscode.OutputChannel);
   });
 
   it('defaults to None and suppresses all log messages', () => {
-    handler.log('existing event');
-    handler.logError('network failure');
-    handler.logHttpResponse(404, 'https://feed.test/index.json');
+    logger.log('existing event');
+    logger.logError('network failure');
+    logger.logHttpResponse(404, 'https://feed.test/index.json');
 
     expect(appendLine).not.toHaveBeenCalled();
   });
 
   it('logs only failed HTTP calls at Error level', () => {
     level = 'Error';
-    handler.log('existing event');
-    handler.logError('network failure');
-    handler.logHttpResponse(200, 'https://feed.test/index.json');
-    handler.logHttpResponse(503, 'https://feed.test/index.json');
+    logger.log('existing event');
+    logger.logError('network failure');
+    logger.logHttpResponse(200, 'https://feed.test/index.json');
+    logger.logHttpResponse(503, 'https://feed.test/index.json');
 
     expect(appendLine).toHaveBeenCalledTimes(2);
     expect(appendLine.mock.calls[0][0]).toContain('network failure');
@@ -62,6 +52,9 @@ describe('WebviewMessageHandler logging levels', () => {
 
   it('records parsing diagnostics as errors and filters informational diagnostics at Error level', () => {
     level = 'Error';
+    const handler = Object.assign(Object.create(WebviewMessageHandler.prototype), { logger }) as {
+      handleMessage(message: unknown): void;
+    };
     handler.handleMessage({ command: 'nuget-diagnostic', message: 'Invalid JSON', severity: 'error' });
     handler.handleMessage({ command: 'nuget-diagnostic', message: 'Request started', severity: 'information' });
 
@@ -70,35 +63,38 @@ describe('WebviewMessageHandler logging levels', () => {
   });
 
   it('applies level changes immediately and emits debug details only in Debug', () => {
-    handler.logHttpDebug('HTTP response body');
+    logger.logHttpDebug('HTTP response body');
     level = 'Debug';
-    handler.logHttpDebug('HTTP response body');
+    logger.logHttpDebug('HTTP response body');
 
     expect(appendLine).toHaveBeenCalledTimes(1);
     expect(appendLine.mock.calls[0][0]).toContain('DEBUG HTTP response body');
   });
 
-  it('uses the configured body limit and preserves the 32 KB default', () => {
-    const truncated = handler.truncateResponseBody('x'.repeat(10 * 1024));
-    const complete = handler.truncateResponseBody('short response');
+  it('uses the configured body limit, trims multibyte UTF-8 boundaries, and preserves the 32 KB default', () => {
+    const truncated = logger.truncateResponseBody('x'.repeat(10 * 1024));
+    const complete = logger.truncateResponseBody('short response');
 
     expect(Buffer.byteLength(truncated.text, 'utf8')).toBe(10 * 1024);
     expect(truncated).toMatchObject({ truncated: false, byteLength: 10 * 1024, limitKb: 32 });
     expect(complete).toMatchObject({ text: 'short response', truncated: false, limitKb: 32 });
 
     bodyLimitKb = 2;
-    const customLimit = handler.truncateResponseBody('x'.repeat(10 * 1024));
+    const customLimit = logger.truncateResponseBody('x'.repeat(10 * 1024));
     expect(Buffer.byteLength(customLimit.text, 'utf8')).toBe(2 * 1024);
     expect(customLimit.limitKb).toBe(2);
 
     bodyLimitKb = 1;
-    const unicodeLimit = handler.truncateResponseBody(`${'x'.repeat(1023)}😀`);
+    const unicodeLimit = logger.truncateResponseBody(`${'x'.repeat(1023)}😀`);
     expect(Buffer.byteLength(unicodeLimit.text, 'utf8')).toBeLessThanOrEqual(1024);
+
+    const accented = logger.truncateResponseBody(`${'x'.repeat(1023)}é`);
+    expect(accented).toEqual({ text: 'x'.repeat(1023), truncated: true, byteLength: 1025, limitKb: 1 });
   });
 
   it('omits the body at zero while retaining HTTP response metadata', () => {
     bodyLimitKb = 0;
-    const debugLine = handler.formatDebugResponse(200, 'OK', 'https://feed.test/index.json', 12, 'response body');
+    const debugLine = logger.formatDebugResponse(200, 'OK', 'https://feed.test/index.json', 12, 'response body');
 
     expect(debugLine).toContain('HTTP response 200 OK');
     expect(debugLine).toContain('https://feed.test/index.json');
@@ -109,19 +105,19 @@ describe('WebviewMessageHandler logging levels', () => {
 
   it('floors fractional limits and falls back to 32 for invalid values', () => {
     bodyLimitKb = 1.9;
-    expect(handler.getDebugResponseBodyLimitKb()).toBe(1);
+    expect(logger.getDebugResponseBodyLimitKb()).toBe(1);
 
     for (const invalidValue of ['invalid', Number.NaN, Number.POSITIVE_INFINITY]) {
       bodyLimitKb = invalidValue;
-      expect(handler.getDebugResponseBodyLimitKb()).toBe(32);
+      expect(logger.getDebugResponseBodyLimitKb()).toBe(32);
     }
 
     bodyLimitKb = -3;
-    expect(handler.getDebugResponseBodyLimitKb()).toBe(0);
+    expect(logger.getDebugResponseBodyLimitKb()).toBe(0);
     bodyLimitKb = 2048;
-    expect(handler.getDebugResponseBodyLimitKb()).toBe(2048);
+    expect(logger.getDebugResponseBodyLimitKb()).toBe(2048);
     bodyLimitKb = 6000;
-    expect(handler.getDebugResponseBodyLimitKb()).toBe(5120);
+    expect(logger.getDebugResponseBodyLimitKb()).toBe(5120);
   });
 
   it('declares the supported setting values and None default', () => {

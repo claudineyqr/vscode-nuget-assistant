@@ -290,6 +290,40 @@ describe('NuGetConfigLoader', () => {
     ]);
   });
 
+  it('ignores package source entries with an empty value attribute', async () => {
+    await writeConfig(
+      path.join(appDataFolder, 'NuGet', 'NuGet.Config'),
+      `<configuration><packageSources><add key="empty" value="" /><add key="valid" value="https://valid.example/index.json" /></packageSources></configuration>`
+    );
+    const projectFilePath = path.join(projectFolder, 'project.csproj');
+    await fs.promises.writeFile(projectFilePath, '');
+
+    const loader = new NuGetConfigLoader({ APPDATA: appDataFolder });
+
+    await expect(loader.loadAsync(projectFilePath)).resolves.toEqual([
+      { name: 'valid', url: 'https://valid.example/index.json', authorizationHeader: undefined },
+    ]);
+  });
+
+  it('matches package source removals and overrides case-insensitively and in document order', async () => {
+    await writeConfig(
+      path.join(appDataFolder, 'NuGet', 'NuGet.Config'),
+      `<configuration><packageSources><add key="Primary" value="https://old.example/index.json" /><add key="Removed" value="https://removed.example/index.json" /></packageSources></configuration>`
+    );
+    await writeConfig(
+      path.join(projectFolder, 'NuGet.Config'),
+      `<configuration><packageSources><remove key="removed" /><add key="primary" value="https://new.example/index.json" /><add key="Transient" value="https://transient.example/index.json" /><remove key="transient" /></packageSources></configuration>`
+    );
+    const projectFilePath = path.join(projectFolder, 'project.csproj');
+    await fs.promises.writeFile(projectFilePath, '');
+
+    const loader = new NuGetConfigLoader({ APPDATA: appDataFolder });
+
+    await expect(loader.loadAsync(projectFilePath)).resolves.toEqual([
+      { name: 'primary', url: 'https://new.example/index.json', authorizationHeader: undefined },
+    ]);
+  });
+
   async function writeConfig(filePath: string, content: string): Promise<void> {
     await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
     await fs.promises.writeFile(filePath, content);

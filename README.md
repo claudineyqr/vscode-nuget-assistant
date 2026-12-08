@@ -7,6 +7,7 @@ Manage NuGet packages directly within Visual Studio Code through a modern graphi
 - Search, install, update, and remove NuGet packages without leaving VS Code
 - Manage packages across individual projects or entire solutions
 - Support for public and private package feeds
+- Manage NuGet configuration files visually, including package sources, ordering, status, and credentials
 - Built-in Central Package Management support
 - Package vulnerability detection and security advisory links
 - Cross-platform support: Windows, macOS, and Linux
@@ -26,9 +27,23 @@ To manage packages across an entire solution, right-click an `.sln` or `.slnx` f
 
 ![Manage Solution Packages](docs/instructions/manage-solution-packages.webp)
 
+### Manage NuGet Configurations
+
+Manage your user-level NuGet configuration files without needing a project or solution open:
+
+1. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **NuGet Assistant: Manage NuGet Configurations**, or click the gear icon next to the package source selector in any NuGet Assistant tab.
+2. Add, edit, reorder, enable/disable, or remove package sources and manage private feed credentials.
+3. Select **Save** to apply your changes—all open NuGet Assistant tabs automatically refresh their available package sources.
+
+![Manage NuGet Configurations](docs/instructions/manage-nuget-configurations.webp)
+
 ### Command Palette
 
-You can also access all NuGet Assistant commands from the Command Palette (`Ctrl+Shift+P`) by searching for "NuGet Assistant".
+All NuGet Assistant commands are available from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) by searching for `NuGet Assistant`:
+
+- **NuGet Assistant: Manage Project Packages**
+- **NuGet Assistant: Manage Solution Packages**
+- **NuGet Assistant: Manage NuGet Configurations**
 
 ## Features
 
@@ -62,6 +77,13 @@ Supports NuGet V2 and V3 feeds, including:
 - Azure Artifacts
 - GitHub Packages
 - Other compatible private feeds
+
+### NuGet Configuration Management
+
+- Manage user-level `NuGet.Config` and additional configuration files in a dedicated **NuGet Assistant: Manage NuGet Configurations** tab, independent of any open project.
+- Add, edit, rename, reorder, enable, disable, and remove package sources without manually editing XML.
+- Configure, inspect (masked by default), update, or remove credentials for private feeds.
+- Automatically sync saved changes to all open NuGet Assistant package tabs.
 
 ### VS Code Integration
 
@@ -109,6 +131,17 @@ Sources are loaded from the following locations, in order:
 ### Project-Level Configuration
 
 - `NuGet.Config` files located in the project directory and any parent directories.
+
+### Managing Configuration Files
+
+You can manage user-level and additional NuGet configuration files directly inside VS Code through the **NuGet Assistant: Manage NuGet Configurations** tab. Open it from the Command Palette or by selecting the gear button next to the package source selector.
+
+- **Full source management**: Add, edit, rename, reorder (using the up/down arrows), enable, disable, or remove package sources.
+- **Credential management**: Add, update, or remove credentials for private feeds using NuGet's `ClearTextPassword` format. Saved passwords load masked by default with a toggle to show or hide them.
+- **Safe XML editing**: Changes are written only to the selected configuration file while preserving comments, attributes, and unrelated configuration sections.
+- **Automatic file creation**: If the user `NuGet.Config` file does not exist yet, it is created automatically when you save.
+- **Safe editing flow**: Use **Cancel** to discard unsaved edits and reload the file from disk, and receive a confirmation prompt before switching files with unsaved changes.
+- **Live synchronization**: Saving changes in **NuGet Assistant: Manage NuGet Configurations**—or saving a `NuGet.Config` file directly in VS Code—automatically refreshes the package source list in all open NuGet Assistant tabs.
 
 ### Example
 

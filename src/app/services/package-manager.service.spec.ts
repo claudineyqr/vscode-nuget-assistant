@@ -954,6 +954,49 @@ describe('PackageManagerService', () => {
     }));
   });
 
+  test('installPackage targets only selected solution projects missing the requested version', () => {
+    const apiPath = '/solution/Api.csproj';
+    const domainPath = '/solution/Domain.csproj';
+    const workerPath = '/solution/Worker.csproj';
+    service.changeCurrentProjectSet({
+      name: 'Sample.sln',
+      fsPath: '/solution/Sample.sln',
+      projects: [
+        { name: 'Api.csproj', fsPath: apiPath, packages: [{ id: 'Package1', version: '1.0.0' }] },
+        { name: 'Domain.csproj', fsPath: domainPath, packages: [] },
+        { name: 'Worker.csproj', fsPath: workerPath, packages: [{ id: 'Package1', version: '1.0.0' }] },
+      ],
+    });
+    service.setSelectedProjectPaths([apiPath, domainPath, workerPath]);
+    const packageToInstall = { ...getMockApiPackages()[0], version: '1.0.0', installedVersion: '1.0.0', isInstalled: true };
+    vscodeServiceMock.postMessage.mockClear();
+
+    service.installPackage(packageToInstall, '1.0.0', 'install');
+
+    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({
+      command: 'add-package',
+      projectName: '/solution/Sample.sln',
+      packageId: 'Package1',
+      packageVersion: '1.0.0',
+      packageSourceUrl: packageToInstall.sourceUrl,
+      projectPaths: [domainPath],
+      operation: 'install',
+    });
+
+    vscodeServiceMock.postMessage.mockClear();
+    service.installPackage(packageToInstall, '2.0.0', 'update');
+
+    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({
+      command: 'add-package',
+      projectName: '/solution/Sample.sln',
+      packageId: 'Package1',
+      packageVersion: '2.0.0',
+      packageSourceUrl: packageToInstall.sourceUrl,
+      projectPaths: [apiPath, domainPath, workerPath],
+      operation: 'update',
+    });
+  });
+
   test('installPackages should target only projects where each package is installed', () => {
     const firstProjectPath = '/solution/First.csproj';
     const secondProjectPath = '/solution/Second.csproj';
@@ -1014,6 +1057,12 @@ describe('PackageManagerService', () => {
     service.installPackages([]);
 
     expect(vscodeServiceMock.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'add-packages' }));
+  });
+
+  test('asks the extension to open the configurations page in a new tab', () => {
+    service.openNuGetConfig();
+
+    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({ command: 'open-nuget-config-page' });
   });
 
   function getMockCatalogEntry(id: string, version: string): CatalogEntry {

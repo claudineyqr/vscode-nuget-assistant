@@ -1,0 +1,44 @@
+:host {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.package-operation {
+  --operation-accent: var(--vscode-progressBar-background, var(--vscode-button-background, #0078d4));
+  border-color: color-mix(in srgb, var(--operation-accent) 45%, transparent);
+  border-left-color: var(--operation-accent);
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--operation-accent) 22%, var(--vscode-editor-background)),
+    color-mix(in srgb, var(--operation-accent) 12%, var(--vscode-editor-background))
+  );
+}
+
+.operation-progress-track {
+  background-color: color-mix(in srgb, var(--operation-accent) 18%, transparent);
+}
+
+.operation-progress-bar {
+  width: 100%;
+  opacity: 0.6;
+  background-color: var(--operation-accent);
+}
+
+@keyframes operation-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(385%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .operation-progress-bar {
+    width: 35%;
+    opacity: 1;
+    animation: operation-progress-slide 1.4s ease-in-out infinite;
+  }
+}

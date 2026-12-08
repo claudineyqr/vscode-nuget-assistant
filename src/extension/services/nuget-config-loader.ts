@@ -1,28 +1,29 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import * as xml2js from 'xml2js';
+import type { Element } from '@xmldom/xmldom';
 import { PackageSource } from '../../shared/models/package-source';
 import { formatErrorMessage } from '../../shared/utils/error-message';
 import { NuGetDataParsingError } from '../../shared/utils/nuget-data-parsing-error';
+import { normalizePathForComparison, walkAncestors } from './fs-utils';
 import { localize } from './localization';
+import {
+  findDirectChildElement,
+  getDirectChildElements,
+  normalizeSourceName,
+  parseXmlStrict,
+  type ParsedXmlDocument,
+} from './xml-utils';
 
 type FileSystem = Pick<typeof fs.promises, 'readFile' | 'readdir'>;
 
-type NuGetConfig = {
-  configuration?: {
-    packageSources?: Array<{ add?: Array<XmlEntry>; clear?: unknown[]; remove?: Array<XmlEntry> }>;
-    disabledPackageSources?: Array<{ add?: Array<XmlEntry>; clear?: unknown[]; remove?: Array<XmlEntry> }>;
-    packageSourceCredentials?: Array<Record<string, Array<{ add?: Array<XmlEntry> }>>>;
-  };
-};
+export type NuGetConfigFileKind = 'user' | 'additional' | 'project';
 
-type XmlEntry = {
-  $?: {
-    key?: string;
-    value?: string;
-  };
-};
+export interface NuGetConfigFileCandidate {
+  path: string;
+  kind: NuGetConfigFileKind;
+  exists: boolean;
+}
 
 type SourceCredentials = {
   username?: string;
@@ -37,83 +38,85 @@ export default class NuGetConfigLoader {
   ) {}
 
   public async loadAsync(projectFilePath: string): Promise<PackageSource[]> {
-    const configPaths = await this.getConfigPathsAsync(projectFilePath);
+    const configPaths = (await this.getConfigFileCandidatesAsync(projectFilePath))
+      .filter((candidate) => candidate.exists)
+      .map((candidate) => candidate.path);
     this.logger(`Loading NuGet configuration from ${configPaths.length} file(s).`);
+
     const sources = new Map<string, PackageSource>();
     const disabledSources = new Map<string, boolean>();
     const credentials = new Map<string, SourceCredentials>();
 
-    const configResults = await Promise.all(configPaths.map(async (configPath) => {
-      this.logger(`Reading ${configPath}`);
-      try {
-        const content = await this.fileSystem.readFile(configPath, 'utf8');
-        try {
-          const config = (await xml2js.parseStringPromise(content)) as NuGetConfig;
-          return { success: true as const, configPath, config };
-        } catch (error) {
-          return {
-            success: false as const,
-            error: new NuGetDataParsingError(localize('error.invalidNugetConfigXml', configPath, formatErrorMessage(error))),
-          };
-        }
-      } catch (error) {
-        return { success: false as const, error };
+    const documents = await Promise.all(configPaths.map((configPath) => this.readConfigDocumentAsync(configPath)));
+    for (const doc of documents) {
+      if (doc.documentElement.tagName.toLowerCase() !== 'configuration') {
+        continue;
       }
-    }));
-
-    for (const result of configResults) {
-      if (!result.success) {
-        throw result.error;
-      }
-
-      const { config } = result;
-      this.applyPackageSources(config.configuration?.packageSources?.[0], sources);
-      this.applyDisabledPackageSources(config.configuration?.disabledPackageSources?.[0], disabledSources);
-      this.applyCredentials(config.configuration?.packageSourceCredentials?.[0], credentials);
+      const root = doc.documentElement;
+      this.applyPackageSources(findDirectChildElement(root, 'packageSources'), sources);
+      this.applyDisabledPackageSources(findDirectChildElement(root, 'disabledPackageSources'), disabledSources);
+      this.applyCredentials(findDirectChildElement(root, 'packageSourceCredentials'), credentials);
     }
 
     return Array.from(sources.values())
-      .filter((source) => !disabledSources.get(this.normalizeSourceName(source.name)))
+      .filter((source) => !disabledSources.get(normalizeSourceName(source.name)))
       .map((source) => {
-        const sourceCredentials = credentials.get(this.normalizeSourceName(source.name));
-        const authorizationHeader = this.createAuthorizationHeader(sourceCredentials);
+        const authorizationHeader = createAuthorizationHeader(credentials.get(normalizeSourceName(source.name)));
         this.logger(`Source "${source.name}" authentication: ${authorizationHeader ? 'configured' : 'not configured'}.`);
         return { ...source, authorizationHeader };
       });
   }
 
-  private async getConfigPathsAsync(projectFilePath: string): Promise<string[]> {
-    const paths: string[] = [];
+  public async getConfigFileCandidatesAsync(projectFilePath?: string): Promise<NuGetConfigFileCandidate[]> {
+    const candidates: NuGetConfigFileCandidate[] = [];
     const userConfigRoot = this.environment['APPDATA'] || this.environment['HOME'] || os.homedir();
     const userNuGetFolder = this.environment['APPDATA']
       ? path.join(userConfigRoot, 'NuGet')
       : path.join(userConfigRoot, '.nuget', 'NuGet');
 
     const userConfigPath = await this.findFileAsync(userNuGetFolder, 'NuGet.Config');
-    if (userConfigPath) {
-      paths.push(userConfigPath);
+    candidates.push({
+      path: userConfigPath ?? path.join(userNuGetFolder, 'NuGet.Config'),
+      kind: 'user',
+      exists: userConfigPath !== undefined,
+    });
+
+    const additionalConfigs = await this.findConfigFilesAsync(path.join(userNuGetFolder, 'config'));
+    for (const configPath of additionalConfigs) {
+      candidates.push({ path: configPath, kind: 'additional', exists: true });
     }
 
-    const additionalConfigFolder = path.join(userNuGetFolder, 'config');
-    paths.push(...(await this.findConfigFilesAsync(additionalConfigFolder)));
-
-    const projectFolder = path.dirname(projectFilePath);
-    const ancestorFolders: string[] = [];
-    let currentFolder = projectFolder;
-    while (true) {
-      ancestorFolders.unshift(currentFolder);
-      const parentFolder = path.dirname(currentFolder);
-      if (parentFolder === currentFolder) {
-        break;
+    if (projectFilePath) {
+      const ancestorFolders = walkAncestors(path.dirname(projectFilePath), 'root-to-leaf');
+      const ancestorConfigPaths = await Promise.all(
+        ancestorFolders.map((folder) => this.findFileAsync(folder, 'NuGet.Config'))
+      );
+      for (const configPath of ancestorConfigPaths) {
+        if (configPath) {
+          candidates.push({ path: configPath, kind: 'project', exists: true });
+        }
       }
-      currentFolder = parentFolder;
     }
 
-    const ancestorConfigPaths = await Promise.all(
-      ancestorFolders.map((folder) => this.findFileAsync(folder, 'NuGet.Config'))
-    );
-    paths.push(...ancestorConfigPaths.filter((configPath): configPath is string => configPath !== undefined));
-    return paths;
+    const seen = new Set<string>();
+    return candidates.filter((candidate) => {
+      const key = normalizePathForComparison(candidate.path);
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+  }
+
+  private async readConfigDocumentAsync(configPath: string): Promise<ParsedXmlDocument> {
+    this.logger(`Reading ${configPath}`);
+    const content = await this.fileSystem.readFile(configPath, 'utf8');
+    try {
+      return parseXmlStrict(content);
+    } catch (error) {
+      throw new NuGetDataParsingError(localize('error.invalidNugetConfigXml', configPath, formatErrorMessage(error)));
+    }
   }
 
   private async findConfigFilesAsync(folder: string): Promise<string[]> {
@@ -138,101 +141,90 @@ export default class NuGetConfigLoader {
     }
   }
 
-  private applyPackageSources(
-    section: { add?: Array<XmlEntry>; clear?: unknown[]; remove?: Array<XmlEntry> } | undefined,
-    sources: Map<string, PackageSource>
-  ): void {
+  private applyPackageSources(section: Element | undefined, sources: Map<string, PackageSource>): void {
+    applyKeyValueSection(
+      section,
+      sources,
+      normalizeSourceName,
+      (key, value) => (value ? { name: key, url: value, authorizationHeader: undefined } : undefined)
+    );
+  }
+
+  private applyDisabledPackageSources(section: Element | undefined, disabledSources: Map<string, boolean>): void {
+    applyKeyValueSection(
+      section,
+      disabledSources,
+      normalizeSourceName,
+      (_key, rawValue) => {
+        const value = rawValue.trim().toLowerCase();
+        return value === 'true' || value === 'false' ? value === 'true' : undefined;
+      }
+    );
+  }
+
+  private applyCredentials(section: Element | undefined, credentials: Map<string, SourceCredentials>): void {
     if (!section) {
       return;
     }
-
-    if (section.clear) {
-      sources.clear();
-    }
-
-    for (const entry of section.remove || []) {
-      const key = entry.$?.key;
-      if (key) {
-        sources.delete(key);
-      }
-    }
-
-    for (const entry of section.add || []) {
-      const key = entry.$?.key;
-      const value = entry.$?.value;
-      if (key && value) {
-        sources.set(key, { name: key, url: value, authorizationHeader: undefined });
-      }
-    }
-  }
-
-  private applyDisabledPackageSources(
-    section: { add?: Array<XmlEntry>; clear?: unknown[]; remove?: Array<XmlEntry> } | undefined,
-    disabledSources: Map<string, boolean>
-  ): void {
-    if (!section) {
-      return;
-    }
-
-    if (section.clear) {
-      disabledSources.clear();
-    }
-
-    for (const entry of section.remove || []) {
-      const key = entry.$?.key;
-      if (key) {
-        disabledSources.delete(this.normalizeSourceName(key));
-      }
-    }
-
-    for (const entry of section.add || []) {
-      const key = entry.$?.key;
-      const value = entry.$?.value?.trim().toLowerCase();
-      if (key && (value === 'true' || value === 'false')) {
-        disabledSources.set(this.normalizeSourceName(key), value === 'true');
-      }
-    }
-  }
-
-  private applyCredentials(
-    sections: Record<string, Array<{ add?: Array<XmlEntry> }>> | undefined,
-    credentials: Map<string, SourceCredentials>
-  ): void {
-    if (!sections) {
-      return;
-    }
-
-    for (const [sourceName, entries] of Object.entries(sections)) {
+    for (const sourceElement of getDirectChildElements(section)) {
+      const sourceName = sourceElement.tagName;
       const sourceCredentials: SourceCredentials = {};
-      for (const entry of entries[0]?.add || []) {
-        const key = entry.$?.key?.toLowerCase();
+      for (const entry of getDirectChildElements(sourceElement, 'add')) {
+        const key = entry.getAttribute('key')?.toLowerCase();
+        const value = entry.getAttribute('value') ?? undefined;
         if (key === 'username') {
-          sourceCredentials.username = this.expandEnvironmentVariables(entry.$?.value);
+          sourceCredentials.username = this.expandEnvironmentVariables(value);
         } else if (key === 'cleartextpassword') {
-          sourceCredentials.clearTextPassword = this.expandEnvironmentVariables(entry.$?.value);
+          sourceCredentials.clearTextPassword = this.expandEnvironmentVariables(value);
         } else if (key === 'password') {
           this.logger(`Ignoring encrypted Password for source "${sourceName}"; only ClearTextPassword is supported.`);
         }
       }
-      credentials.set(this.normalizeSourceName(sourceName), sourceCredentials);
+      credentials.set(normalizeSourceName(sourceName), sourceCredentials);
     }
   }
 
   private expandEnvironmentVariables(value: string | undefined): string | undefined {
     return value?.replace(/%([^%]+)%/g, (variable, name: string) => this.environment[name] ?? variable);
   }
+}
 
-  private normalizeSourceName(sourceName: string): string {
-    return sourceName.replace(/_x([0-9a-f]{4})_/gi, (_, codePoint: string) => String.fromCodePoint(Number.parseInt(codePoint, 16))).toLowerCase();
+function applyKeyValueSection<T>(
+  section: Element | undefined,
+  target: Map<string, T>,
+  toKey: (rawKey: string) => string,
+  toValue: (rawKey: string, rawValue: string) => T | undefined
+): void {
+  if (!section) {
+    return;
   }
-
-  private createAuthorizationHeader(credentials: SourceCredentials | undefined): string | undefined {
-    if (!credentials?.username || credentials.clearTextPassword === undefined) {
-      return undefined;
+  for (const entry of getDirectChildElements(section)) {
+    const tagName = entry.tagName.toLowerCase();
+    if (tagName === 'clear') {
+      target.clear();
+    } else if (tagName === 'remove') {
+      const key = entry.getAttribute('key');
+      if (key) {
+        target.delete(toKey(key));
+      }
+    } else if (tagName === 'add') {
+      const key = entry.getAttribute('key');
+      const rawValue = entry.getAttribute('value');
+      if (!key || rawValue === null) {
+        continue;
+      }
+      const mapped = toValue(key, rawValue);
+      if (mapped !== undefined) {
+        target.set(toKey(key), mapped);
+      }
     }
-
-    const encodedCredentials = Buffer.from(`${credentials.username}:${credentials.clearTextPassword}`, 'utf8').toString('base64');
-    return `Basic ${encodedCredentials}`;
   }
+}
 
+function createAuthorizationHeader(credentials: SourceCredentials | undefined): string | undefined {
+  if (!credentials?.username || credentials.clearTextPassword === undefined) {
+    return undefined;
+  }
+  const encoded = Buffer.from(`${credentials.username}:${credentials.clearTextPassword}`, 'utf8').toString('base64');
+  return `Basic ${encoded}`;
 }

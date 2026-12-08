@@ -44,7 +44,11 @@ export class ProjectSelectionComponent extends BaseComponent implements OnInit {
   }
 
   public getInstalledVersion(project: Project): string {
-    return project.packages.find((installedPackage) => installedPackage.id === this.packageToChange?.id)?.version ?? '';
+    const packageId = this.packageToChange?.id.toLowerCase();
+    if (!packageId) {
+      return '';
+    }
+    return project.packages.find((installedPackage) => installedPackage.id.toLowerCase() === packageId)?.version ?? '';
   }
 
   public toggleAll(event: Event): void {

@@ -57,6 +57,10 @@
       {
         "command": "nuget-assistant.manageSolutionPackagesPalette",
         "title": "%command.manageSolutionPackages%"
+      },
+      {
+        "command": "nuget-assistant.manageConfigurationsPalette",
+        "title": "%command.manageConfigurations%"
       }
     ],
     "menus": {
@@ -70,6 +74,9 @@
         },
         {
           "command": "nuget-assistant.manageSolutionPackagesPalette"
+        },
+        {
+          "command": "nuget-assistant.manageConfigurationsPalette"
         }
       ],
       "explorer/context": [
@@ -194,11 +201,13 @@
     "@fortawesome/angular-fontawesome": "^5.1.0",
     "@fortawesome/fontawesome-svg-core": "^7.3.1",
     "@fortawesome/free-solid-svg-icons": "^7.3.1",
+    "@xmldom/xmldom": "^0.9.12",
     "angular-split": "^20.0.0",
     "compare-versions": "^6.1.1",
+    "ipaddr.js": "^2.5.0",
     "rxjs": "^7.8.2",
     "tslib": "^2.9.1",
-    "xml2js": "^0.6.2",
+    "zod": "^4.6.7",
     "zone.js": "^0.16.3"
   },
   "devDependencies": {
@@ -211,10 +220,9 @@
     "@sonar/scan": "^5.1.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/jest": "^30.0.0",
+    "@types/mocha": "^10.0.10",
     "@types/node": "24.x",
     "@types/vscode": "1.82.0",
-    "@types/mocha": "^10.0.10",
-    "@types/xml2js": "^0.4.14",
     "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.73.0",
     "@vscode/test-cli": "^0.0.15",

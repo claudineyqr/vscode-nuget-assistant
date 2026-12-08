@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import * as quickPick from './services/quick-pick';
 import { ProjectFileEditor } from './services/project-file-editor';
+import ConfigPanel from './config-panel';
 import UiPanel from './ui-panel';
 import { activate } from './extension';
 
@@ -13,18 +14,24 @@ describe('extension activation', () => {
 
   let registeredCommands: Map<string, (...args: unknown[]) => unknown>;
   let configChanged: ((event: { affectsConfiguration(section: string): boolean }) => void) | undefined;
+  let documentSaved: ((document: { uri: { fsPath: string } }) => void) | undefined;
   let context: vscode.ExtensionContext;
   const outputChannel = { dispose: jest.fn() };
 
   beforeEach(() => {
     registeredCommands = new Map();
     configChanged = undefined;
+    documentSaved = undefined;
     descriptors.length = 0;
     jest.clearAllMocks();
 
     defineMock(vscode.window, 'createOutputChannel', jest.fn(() => outputChannel));
     defineMock(vscode.workspace, 'onDidChangeConfiguration', jest.fn((listener) => {
       configChanged = listener;
+      return { dispose: jest.fn() };
+    }));
+    defineMock(vscode.workspace, 'onDidSaveTextDocument', jest.fn((listener) => {
+      documentSaved = listener;
       return { dispose: jest.fn() };
     }));
     defineMock(vscode, 'ExtensionMode', { Production: 1, Test: 3 });
@@ -56,6 +63,7 @@ describe('extension activation', () => {
 
   it('registers the project and solution commands and responds to language changes', () => {
     const reload = jest.spyOn(UiPanel, 'reloadAllForLanguageChange');
+    const reloadConfig = jest.spyOn(ConfigPanel, 'reloadAllForLanguageChange');
 
     activate(context);
 
@@ -64,13 +72,16 @@ describe('extension activation', () => {
       'nuget-assistant.managePackagesPalette',
       'nuget-assistant.manageSolutionPackages',
       'nuget-assistant.manageSolutionPackagesPalette',
+      'nuget-assistant.manageConfigurationsPalette',
     ]);
-    expect(context.subscriptions).toHaveLength(6);
+    expect(context.subscriptions).toHaveLength(8);
 
     configChanged?.({ affectsConfiguration: (section) => section === 'nuget-assistant.language' });
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(reloadConfig).toHaveBeenCalledTimes(1);
     configChanged?.({ affectsConfiguration: () => false });
     expect(reload).toHaveBeenCalledTimes(1);
+    expect(reloadConfig).toHaveBeenCalledTimes(1);
   });
 
   it('opens a project or solution directly from the Explorer command', () => {
@@ -105,6 +116,33 @@ describe('extension activation', () => {
     expect(createOrShow).toHaveBeenCalledTimes(2);
     expect(createOrShow).toHaveBeenNthCalledWith(1, '/extension', project, expect.anything(), context.workspaceState);
     expect(createOrShow).toHaveBeenNthCalledWith(2, '/extension', solution, expect.anything(), context.workspaceState);
+  });
+
+  it('reloads package sources when a NuGet config file is saved in VS Code', () => {
+    const reloadSources = jest.spyOn(UiPanel, 'reloadAllSources');
+
+    activate(context);
+    documentSaved?.({ uri: { fsPath: '/home/dev/.nuget/NuGet/NuGet.Config' } });
+    documentSaved?.({ uri: { fsPath: '/home/dev/.nuget/NuGet/config/extra.config' } });
+    documentSaved?.({ uri: { fsPath: '/repo/nuget.config' } });
+    documentSaved?.({ uri: { fsPath: '/repo/app.config' } });
+    documentSaved?.({ uri: { fsPath: '/repo/Program.cs' } });
+
+    expect(reloadSources).toHaveBeenCalledTimes(3);
+  });
+
+  it('opens the NuGet configurations page from the command palette without a project', () => {
+    const createOrShow = jest.spyOn(ConfigPanel, 'createOrShow').mockReturnValue(undefined);
+    const reloadSources = jest.spyOn(UiPanel, 'reloadAllSources');
+
+    activate(context);
+    registeredCommands.get('nuget-assistant.manageConfigurationsPalette')?.();
+
+    expect(createOrShow).toHaveBeenCalledTimes(1);
+    expect(createOrShow).toHaveBeenCalledWith('/extension', outputChannel, expect.any(Function));
+    const onConfigSaved = createOrShow.mock.calls[0][2];
+    onConfigSaved?.();
+    expect(reloadSources).toHaveBeenCalledTimes(1);
   });
 
   it('registers the project edit test command only in the extension test host', () => {

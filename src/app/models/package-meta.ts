@@ -56,3 +56,22 @@ export interface Vulnerability {
   advisoryUrl: string;
   severity: string;
 }
+
+export function createCatalogEntry(
+  overrides: Partial<CatalogEntry> & Pick<CatalogEntry, 'id' | 'version'>
+): CatalogEntry {
+  return {
+    '@id': '',
+    description: '',
+    authors: '',
+    iconUrl: '',
+    licenseUrl: '',
+    projectUrl: '',
+    tags: '',
+    dependencyGroups: undefined,
+    published: '',
+    listed: true,
+    vulnerabilities: undefined,
+    ...overrides,
+  };
+}

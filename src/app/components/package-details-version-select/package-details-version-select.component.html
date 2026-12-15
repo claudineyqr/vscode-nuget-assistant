@@ -1,0 +1,45 @@
+<div class="version-dropdown relative w-full">
+  <button
+    type="button"
+    [id]="inputId"
+    class="drop-down flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-vscode-input-border bg-vscode-input px-2 text-left text-sm text-vscode-input-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus disabled:cursor-not-allowed disabled:opacity-50"
+    aria-haspopup="true"
+    [attr.aria-expanded]="isOpen"
+    [attr.aria-controls]="listboxId"
+    [disabled]="versions.length === 0"
+    (click)="toggle()"
+    (keydown)="onTriggerKeydown($event)">
+    @if (value; as selected) {
+    <ng-container [ngTemplateOutlet]="versionLabel" [ngTemplateOutletContext]="{ $implicit: selected }"></ng-container>
+    } @else {
+    <span class="truncate"></span>
+    }
+    <fa-icon class="shrink-0 text-[10px] text-vscode-muted" icon="chevron-down" aria-hidden="true"></fa-icon>
+  </button>
+  @if (isOpen) {
+  <ul
+    #dropdownMenu
+    [id]="listboxId"
+    class="version-dropdown-menu absolute left-0 right-0 top-full z-30 mt-1 max-h-60 list-none overflow-y-auto rounded-md border border-vscode-input-border bg-vscode-input p-0 py-1 shadow-lg">
+    @for (version of versions; track version; let index = $index) {
+    <li>
+      <button
+        type="button"
+        [id]="getOptionId(index)"
+        [attr.aria-current]="isSelected(version) ? 'true' : null"
+        class="version-dropdown-option flex w-full items-center px-2.5 py-1.5 text-left text-sm tabular-nums transition-colors motion-reduce:transition-none"
+        [ngClass]="getOptionClasses(version, index)"
+        (mouseenter)="activeIndex = index"
+        (click)="select(version)">
+        <ng-container [ngTemplateOutlet]="versionLabel" [ngTemplateOutletContext]="{ $implicit: version }"></ng-container>
+      </button>
+    </li>
+    }
+  </ul>
+  }
+</div>
+
+<ng-template #versionLabel let-version>
+  <span class="truncate tabular-nums" i18n="@@packageDetails.version.vulnerableSuffix">{{ version.version }}@if
+    (version.vulnerabilities?.length) { (Vulnerable) }</span>
+</ng-template>

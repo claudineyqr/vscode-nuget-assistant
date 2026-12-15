@@ -89,7 +89,11 @@ describe('PackageDetailsComponent', () => {
 
     fixture.detectChanges();
 
-    const versionOptions = Array.from(fixture.nativeElement.querySelectorAll('#package-version option') as NodeListOf<HTMLOptionElement>);
+    const versionTrigger = fixture.nativeElement.querySelector('#package-version') as HTMLButtonElement;
+    versionTrigger.click();
+    fixture.detectChanges();
+
+    const versionOptions = Array.from(fixture.nativeElement.querySelectorAll('#package-version-listbox .version-dropdown-option') as NodeListOf<HTMLButtonElement>);
     expect(versionOptions.map((option) => option.textContent?.trim())).toEqual(['1.0.0 (Vulnerable)', '2.0.0']);
     expect(fixture.nativeElement.querySelector('.version-container [title="Deprecated package"]')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Use the newer package.');

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, Inject, LOCALE_ID, OnInit } from '@angular/core';
-import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { FormControl } from '@angular/forms';
 import { Project } from '../../../shared/models/project';
 import { PackageRowModel } from '../../models/package-row-model';
 import { CatalogEntry } from '../../models/package-meta';
@@ -14,6 +14,7 @@ import { ProjectSelectionComponent } from '../project-selection/project-selectio
 import { PackageDetailsVulnerabilitiesComponent } from '../package-details-vulnerabilities/package-details-vulnerabilities.component';
 import { PackageDetailsDependenciesComponent } from '../package-details-dependencies/package-details-dependencies.component';
 import { PackageDetailsDeprecationComponent } from '../package-details-deprecation/package-details-deprecation.component';
+import { PackageDetailsVersionSelectComponent } from '../package-details-version-select/package-details-version-select.component';
 
 @Component({
   selector: 'app-package-details',
@@ -24,7 +25,7 @@ import { PackageDetailsDeprecationComponent } from '../package-details-deprecati
     LoadingSpinnerComponent,
     FaIconComponent,
     ProjectSelectionComponent,
-    ReactiveFormsModule,
+    PackageDetailsVersionSelectComponent,
     PackageDetailsVulnerabilitiesComponent,
     PackageDetailsDependenciesComponent,
     PackageDetailsDeprecationComponent,
@@ -92,6 +93,14 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
     return this.projects.length <= 1 || this.selectedProjectPaths.length > 0;
   }
 
+  public get isInstallDisabled(): boolean {
+    return (
+      this.isSelectedVersionInstalled ||
+      !this.hasProjectSelected ||
+      Boolean(this.package?.isTransitive && !this.package.sourceUrl)
+    );
+  }
+
   public get reportAbuseUrl(): string | undefined {
     const packageId = this.package?.id;
     const version = this.selectedVersionObject?.version;
@@ -142,7 +151,7 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
         this.updateLoadingState();
         this.packageManager.prepareProjectSelection(selectedPackage);
         if (this.package) {
-          const installedVersion = this.currentCategory === Category.Installed && this.package.isInstalled
+          const installedVersion = this.currentCategory === Category.Installed && (this.package.isInstalled || this.package.isTransitive)
             ? this.package.versions?.find((version) => version.version === this.package?.installedVersion)
             : undefined;
           this.selectedVersion.setValue(installedVersion ?? this.package.versions?.[0]);

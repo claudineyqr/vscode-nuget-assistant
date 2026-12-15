@@ -23,6 +23,7 @@ describe('ToolBarComponent', () => {
     packageSearchRequested: packageSearchRequested.asObservable(),
     preferredSourceUrl: undefined as string | undefined,
     queryForPackages: jest.fn(),
+    changeShowTransitive: jest.fn(),
     changeShowOnlyVulnerable: jest.fn(),
     cancelOngoingRequests: jest.fn(),
   };
@@ -171,5 +172,23 @@ describe('ToolBarComponent', () => {
     sources.next([{ name: 'NuGet private feed', url: 'https://packages.example.test/index.json', authorizationHeader: undefined }]);
 
     expect(component.searchForm.get('source')?.value).toBe(ALL_PACKAGE_SOURCES);
+  });
+
+  it('shows the transitive checkbox only in the Installed category and forwards its state on refresh', () => {
+    expect(fixture.nativeElement.querySelector('#showTransitive')).toBeNull();
+
+    category.next(Category.Updates);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#showTransitive')).toBeNull();
+
+    category.next(Category.Installed);
+    fixture.detectChanges();
+    const checkbox = fixture.nativeElement.querySelector('#showTransitive') as HTMLInputElement | null;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox?.checked).toBe(false);
+
+    component.searchForm.controls.showTransitive.setValue(true);
+    component.refresh();
+    expect(packageManagerMock.changeShowTransitive).toHaveBeenLastCalledWith(true);
   });
 });

@@ -14,7 +14,8 @@
       <fa-icon class="placeholder-icon text-3xl text-vscode-muted" icon="cubes"></fa-icon>
       }
     </div>
-    <div class="name min-w-0 break-all text-lg font-semibold tracking-tight text-vscode-foreground">{{ package.id }}</div>
+    <div class="name min-w-0 break-all text-lg font-semibold tracking-tight text-vscode-foreground">{{ package.id }}
+    </div>
   </div>
   <app-project-selection [packageToChange]="package"></app-project-selection>
   <div class="version-selection my-4 space-y-2 rounded-lg border border-vscode-border bg-vscode-secondary/20 p-3">
@@ -29,21 +30,27 @@
         class="button inline-flex h-8 min-w-20 select-none items-center justify-center rounded-md border border-vscode-border bg-vscode-secondary px-3 text-xs font-medium text-vscode-secondary-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
         (click)="uninstall()" i18n="@@packageDetails.uninstall.button">Uninstall</button>
     </div>
+    } @else if (package.isTransitive && package.installedVersion) {
+    <div class="version-container flex items-center gap-2">
+      <span class="label w-14 shrink-0 text-xs font-medium text-vscode-muted"
+        i18n="@@packageDetails.installed.label">Installed:</span>
+      <span
+        class="drop-down installed-version-display min-w-0 flex-1 truncate rounded-md border border-vscode-input-border bg-vscode-input px-2 py-1.5 text-sm text-vscode-input-foreground">{{
+        package.installedVersion }}</span>
+    </div>
     }
     <div class="version-container flex items-center gap-2">
       <label class="label w-14 shrink-0 text-xs font-medium text-vscode-muted" for="package-version"
         i18n="@@packageDetails.version.label">Version:</label>
-      <select id="package-version"
-        class="drop-down h-8 min-w-0 flex-1 rounded-md border border-vscode-input-border bg-vscode-input px-2 text-sm text-vscode-input-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
-        [formControl]="selectedVersion">
-        @for (version of package.versions; track version) {
-        <option [ngValue]="version" i18n="@@packageDetails.version.vulnerableSuffix">{{ version.version }}@if
-          (version.vulnerabilities?.length) { (Vulnerable) }</option>
-        }
-      </select>
+      <app-package-details-version-select
+        class="min-w-0 flex-1"
+        inputId="package-version"
+        [versions]="package.versions ?? []"
+        [value]="selectedVersion.value"
+        (valueChange)="selectedVersion.setValue($event)"></app-package-details-version-select>
       <button
         class="button inline-flex h-8 min-w-20 select-none items-center justify-center rounded-md bg-vscode-accent px-3 text-xs font-semibold text-vscode-button-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-accent-hover disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
-        [disabled]="isSelectedVersionInstalled || !hasProjectSelected" (click)="install()">{{ isUpdateAction ? updateLabel : installLabel
+        [disabled]="isInstallDisabled" (click)="install()">{{ isUpdateAction ? updateLabel : installLabel
         }}</button>
     </div>
   </div>

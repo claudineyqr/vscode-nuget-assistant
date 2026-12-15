@@ -13,12 +13,64 @@
 @if (packages && packages.length) {
 <section class="package-list flex min-h-0 flex-col gap-1 overflow-y-auto py-1" aria-label="Packages"
   i18n-aria-label="@@packageList.accessibleLabel">
+  @if (isSegmentedView) {
+  <div class="package-section flex flex-col gap-1">
+    <button type="button"
+      class="package-section-header flex w-full select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-semibold text-vscode-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
+      [attr.aria-expanded]="isTopLevelExpanded" aria-controls="top-level-packages-group" (click)="toggleTopLevel()">
+      <span
+        class="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-vscode-muted/70 text-[10px] text-vscode-muted"
+        aria-hidden="true">
+        <fa-icon [icon]="isTopLevelExpanded ? 'chevron-down' : 'chevron-right'"></fa-icon>
+      </span>
+      <span i18n="@@packageList.topLevelPackages">Top-level packages ({{ topLevelPackages.length }})</span>
+    </button>
+    @if (isTopLevelExpanded) {
+    <div id="top-level-packages-group" class="flex flex-col gap-1">
+      @for (package of topLevelPackages; track package) {
+      <app-package-row [package]="package"
+        [isActive]="package.id === currentSelectedPackageId && package.sourceUrl === currentSelectedPackageSourceUrl"
+        [hideOperationButtons]="isSolutionMode" [isSelected]="selectionService.isSelected(package)"
+        [showSelectionCheckbox]="showSelectCheckboxes"
+        (changeSelect)="$event ? selectRow(package) : deselectRow(package)"></app-package-row>
+      }
+    </div>
+    }
+  </div>
+  @if (showTransitiveSection) {
+  <div class="package-section flex flex-col gap-1">
+    <button type="button"
+      class="package-section-header flex w-full select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-semibold text-vscode-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
+      [attr.aria-expanded]="isTransitiveExpanded" aria-controls="transitive-packages-group"
+      (click)="toggleTransitive()">
+      <span
+        class="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-vscode-muted/70 text-[10px] text-vscode-muted"
+        aria-hidden="true">
+        <fa-icon [icon]="isTransitiveExpanded ? 'chevron-down' : 'chevron-right'"></fa-icon>
+      </span>
+      <span i18n="@@packageList.transitivePackages">Transitive packages ({{ transitivePackages.length }})</span>
+    </button>
+    @if (isTransitiveExpanded) {
+    <div id="transitive-packages-group" class="flex flex-col gap-1">
+      @for (package of transitivePackages; track package) {
+      <app-package-row [package]="package"
+        [isActive]="package.id === currentSelectedPackageId && package.sourceUrl === currentSelectedPackageSourceUrl"
+        [hideOperationButtons]="isSolutionMode" [isSelected]="selectionService.isSelected(package)"
+        [showSelectionCheckbox]="showSelectCheckboxes"
+        (changeSelect)="$event ? selectRow(package) : deselectRow(package)"></app-package-row>
+      }
+    </div>
+    }
+  </div>
+  }
+  } @else {
   @for (package of packages; track package) {
   <app-package-row [package]="package"
     [isActive]="package.id === currentSelectedPackageId && package.sourceUrl === currentSelectedPackageSourceUrl"
     [hideOperationButtons]="isSolutionMode" [isSelected]="selectionService.isSelected(package)"
     [showSelectionCheckbox]="showSelectCheckboxes"
     (changeSelect)="$event ? selectRow(package) : deselectRow(package)"></app-package-row>
+  }
   }
 </section>
 }

@@ -66,7 +66,8 @@
         180 ? (package.description | slice: 0:177) + '...' : package.description }}</div>
     </div>
     <div class="versions ml-2 flex shrink-0 flex-col items-end justify-between whitespace-nowrap text-xs tabular-nums">
-      @if (package.isOutdated) {
+      @if (package.isOutdated || (package.isTransitive && package.installedVersion && package.installedVersion !==
+      package.version)) {
       <span class="flex items-center gap-1 text-[13px]"
         [ngClass]="isActive ? 'text-vscode-selection-foreground' : 'text-vscode-muted'">
         @if (installedWarningTitle; as title) {
@@ -90,7 +91,7 @@
   @if (!hideOperationButtons) {
   <div
     class="actions flex shrink-0 flex-col items-end justify-between gap-1 opacity-100 transition-opacity motion-reduce:transition-none md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-    @if (!package.isInstalled) {
+    @if (!package.isInstalled && (!package.isTransitive || package.sourceUrl)) {
     <button
       class="button secondary inline-flex size-7 select-none items-center justify-center rounded-md border border-vscode-border bg-vscode-secondary text-vscode-secondary-foreground transition-colors motion-reduce:transition-none hover:bg-vscode-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-vscode-focus"
       (click)="install($event)" title="Install {{ package.id }}" i18n-title="@@packageRow.installButton.label"

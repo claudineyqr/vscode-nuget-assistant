@@ -2,6 +2,7 @@ export interface Project {
   name: string;
   fsPath: string;
   packages: InstalledPackage[];
+  transitivePackages?: InstalledPackage[];
 }
 
 export interface ProjectSet {

@@ -1065,6 +1065,93 @@ describe('PackageManagerService', () => {
     expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({ command: 'open-nuget-config-page' });
   });
 
+  test('Installed only queries transitive packages when showTransitive is enabled and deduplicates top-level packages in solution mode', () => {
+    const source = getMockPackageSource();
+    const apiProject: Project = {
+      name: 'Api.csproj',
+      fsPath: '/sln/Api.csproj',
+      packages: [{ id: 'Top.Package', version: '1.0.0' }],
+      transitivePackages: [{ id: 'Transitive.Package', version: '2.0.0' }],
+    };
+    const workerProject: Project = {
+      name: 'Worker.csproj',
+      fsPath: '/sln/Worker.csproj',
+      packages: [],
+      transitivePackages: [
+        { id: 'Top.Package', version: '1.0.0' },
+        { id: 'Transitive.Package', version: '2.1.0' },
+      ],
+    };
+    const topRow: PackageRowModel = {
+      ...getMockApiPackages()[0],
+      id: 'Top.Package',
+      version: '1.2.0',
+      sourceUrl: source.url,
+      versions: [getMockCatalogEntry('Top.Package', '1.2.0'), getMockCatalogEntry('Top.Package', '1.0.0')],
+    };
+    const vulnerableTransitiveVersion: CatalogEntry = {
+      ...getMockCatalogEntry('Transitive.Package', '2.1.0'),
+      vulnerabilities: [{ advisoryUrl: 'https://example.test/advisory', severity: '3' }],
+    };
+    const transitiveRow: PackageRowModel = {
+      ...getMockApiPackages()[1],
+      id: 'Transitive.Package',
+      version: '3.0.0',
+      sourceUrl: source.url,
+      versions: [getMockCatalogEntry('Transitive.Package', '3.0.0'), vulnerableTransitiveVersion],
+    };
+
+    nugetApiServiceMock.searchByPackageIds.mockImplementation((ids: string[]) =>
+      of(ids.includes('Transitive.Package') ? [topRow, transitiveRow] : [topRow])
+    );
+
+    service.changeCurrentSources([source]);
+    service.changeCurrentProjectSet({
+      name: 'Sample.sln',
+      fsPath: '/sln/Sample.sln',
+      projects: [apiProject, workerProject],
+    });
+    service.changeCurrentCategory(Category.Installed);
+
+    const snapshots: (PackageRowModel[] | null)[] = [];
+    service.currentPackages.subscribe((rows) => snapshots.push(rows));
+
+    service.queryForPackages('', false, source);
+    expect(nugetApiServiceMock.searchByPackageIds).toHaveBeenLastCalledWith(
+      ['Top.Package'],
+      '',
+      false,
+      source,
+      { 'top.package': '1.0.0' }
+    );
+    expect(snapshots.at(-1)).toHaveLength(1);
+    expect(snapshots.at(-1)?.[0]).toMatchObject({ id: 'Top.Package', isInstalled: true, isTransitive: false });
+
+    service.changeShowTransitive(true);
+    service.queryForPackages('', false, source);
+    expect(nugetApiServiceMock.searchByPackageIds).toHaveBeenLastCalledWith(
+      ['Top.Package', 'Transitive.Package'],
+      '',
+      false,
+      source,
+      { 'top.package': '1.0.0', 'transitive.package': '2.1.0' }
+    );
+    const withTransitive = snapshots.at(-1) ?? [];
+    expect(withTransitive).toHaveLength(2);
+    expect(withTransitive.find((row) => row.id === 'Transitive.Package')).toMatchObject({
+      isInstalled: false,
+      isTransitive: true,
+      isOutdated: false,
+      installedVersion: '2.1.0',
+      installedProjectPaths: [],
+      installedVersionMetadata: vulnerableTransitiveVersion,
+    });
+
+    service.changeShowOnlyVulnerable(true);
+    service.queryForPackages('', false, source);
+    expect(snapshots.at(-1)?.map((row) => row.id)).toEqual(['Transitive.Package']);
+  });
+
   function getMockCatalogEntry(id: string, version: string): CatalogEntry {
     return {
       '@id': '',

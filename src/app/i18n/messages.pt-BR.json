@@ -96,6 +96,8 @@
     "packageList.accessibleLabel": "Pacotes",
     "packageList.emptyResult": "Nenhum pacote encontrado",
     "packageList.selectAll": "Selecionar tudo",
+    "packageList.topLevelPackages": "Pacotes de nível superior ({$INTERPOLATION})",
+    "packageList.transitivePackages": "Pacotes transitivos ({$INTERPOLATION})",
     "packageList.updateSelected.button": "Atualizar",
     "packageRow.authors.prefix": "por {$INTERPOLATION}",
     "packageRow.source.prefix": "fonte {$INTERPOLATION}",
@@ -108,6 +110,9 @@
     "packageRow.updateButton.label": "Atualizar {$INTERPOLATION}",
     "packageSource.all": "Todos",
     "projectSelection.installed.column": "Instalado",
+    "projectSelection.packageLevel.column": "Nível do pacote",
+    "projectSelection.packageLevel.topLevel": "Nível superior",
+    "projectSelection.packageLevel.transitive": "Transitivo",
     "projectSelection.project.column": "Projeto",
     "projectSelection.selectAll": "Selecionar todos os projetos",
     "projectSelection.version.column": "Versão",
@@ -124,5 +129,6 @@
     "toolbar.reloadSources.title": "Recarregar fontes de pacotes",
     "toolbar.search.accessibleLabel": "Pesquisar pacotes",
     "toolbar.search.placeholder": "Pesquisar",
-    "toolbar.showOnlyVulnerable": "Mostrar apenas pacotes vulneráveis"
+    "toolbar.showOnlyVulnerable": "Mostrar apenas pacotes vulneráveis",
+    "toolbar.showTransitive": "Mostrar pacotes transitivos"
 }

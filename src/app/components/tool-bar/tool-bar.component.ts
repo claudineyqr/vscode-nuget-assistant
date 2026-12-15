@@ -13,6 +13,7 @@ import { BaseComponent } from '../base-component';
 type SearchFormGroup = FormGroup<{
   query: FormControl<string>;
   prerelease: FormControl<boolean>;
+  showTransitive: FormControl<boolean>;
   showOnlyVulnerable: FormControl<boolean>;
   source: FormControl<PackageSource>;
 }>;
@@ -43,6 +44,7 @@ export class ToolBarComponent extends BaseComponent implements OnInit {
     this.searchForm = this.fb.group({
       query: [''],
       prerelease: [false],
+      showTransitive: [false],
       showOnlyVulnerable: [false],
       source: [ALL_PACKAGE_SOURCES],
     });
@@ -55,7 +57,8 @@ export class ToolBarComponent extends BaseComponent implements OnInit {
   }
 
   public refresh(): void {
-    const { query, prerelease, showOnlyVulnerable, source } = this.searchForm.getRawValue();
+    const { query, prerelease, showTransitive, showOnlyVulnerable, source } = this.searchForm.getRawValue();
+    this.packageManager.changeShowTransitive(showTransitive);
     this.packageManager.changeShowOnlyVulnerable(showOnlyVulnerable);
     this.packageManager.queryForPackages(query, prerelease, source);
   }

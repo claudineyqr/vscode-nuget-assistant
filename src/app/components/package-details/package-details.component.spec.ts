@@ -89,7 +89,11 @@ describe('PackageDetailsComponent', () => {
 
     fixture.detectChanges();
 
-    const versionOptions = Array.from(fixture.nativeElement.querySelectorAll('#package-version option') as NodeListOf<HTMLOptionElement>);
+    const versionTrigger = fixture.nativeElement.querySelector('#package-version') as HTMLButtonElement;
+    versionTrigger.click();
+    fixture.detectChanges();
+
+    const versionOptions = Array.from(fixture.nativeElement.querySelectorAll('#package-version-listbox .version-dropdown-option') as NodeListOf<HTMLButtonElement>);
     expect(versionOptions.map((option) => option.textContent?.trim())).toEqual(['1.0.0 (Vulnerable)', '2.0.0']);
     expect(fixture.nativeElement.querySelector('.version-container [title="Deprecated package"]')).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Use the newer package.');
@@ -209,6 +213,53 @@ describe('PackageDetailsComponent', () => {
     fixture.detectChanges();
 
     expect(getActionButton().disabled).toBe(true);
+  });
+
+  it('shows Installed version without Uninstall and enables Install to promote a transitive package', async () => {
+    const resolvedVersion = createVersion('1.0.0');
+    const latestVersion = createVersion('2.0.0');
+    const transitivePackage: PackageRowModel = {
+      id: 'Transitive.Package',
+      version: '2.0.0',
+      description: 'Transitive dependency',
+      authors: 'Example',
+      iconUrl: '',
+      verified: false,
+      installedVersion: '1.0.0',
+      isInstalled: false,
+      isOutdated: false,
+      isTransitive: true,
+      sourceUrl: 'https://packages.example.test/v3/index.json',
+      versions: [latestVersion, resolvedVersion],
+    };
+    const packageManagerMock = {
+      currentSelectedPackage: new BehaviorSubject<PackageRowModel | null>(transitivePackage),
+      currentSelectedPackageId: new BehaviorSubject<string | null>(transitivePackage.id),
+      currentProjects: of([]),
+      selectedProjectPaths: of([]),
+      currentCategory: of(Category.Installed),
+      prepareProjectSelection: jest.fn(),
+      installPackage: jest.fn(),
+    };
+    await TestBed.configureTestingModule({
+      imports: [PackageDetailsComponent],
+      providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
+    }).compileComponents();
+    TestBed.inject(FaIconLibrary).addIconPacks(fas);
+    const fixture = TestBed.createComponent(PackageDetailsComponent);
+
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.selectedVersionObject?.version).toBe('1.0.0');
+    expect(fixture.nativeElement.querySelector('.installed-version-display')?.textContent?.trim()).toBe('1.0.0');
+    expect(fixture.nativeElement.textContent).not.toContain('Uninstall');
+
+    const actionButton = fixture.nativeElement.querySelector('.version-selection button.bg-vscode-accent') as HTMLButtonElement;
+    expect(actionButton.disabled).toBe(false);
+    expect(actionButton.textContent?.trim()).toBe('Install');
+
+    actionButton.click();
+    expect(packageManagerMock.installPackage).toHaveBeenCalledWith(transitivePackage, '1.0.0', 'install');
   });
 });
 

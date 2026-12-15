@@ -37,7 +37,7 @@ export class PackageRowComponent {
   constructor(private readonly packageManager: PackageManagerService) { }
 
   public get warningTitle(): string | undefined {
-    const installedMetadata = this.package?.isInstalled && this.package.installedVersion === this.package.version
+    const installedMetadata = (this.package?.isInstalled || this.package?.isTransitive) && this.package.installedVersion === this.package.version
       ? this.package.installedVersionMetadata
       : undefined;
     return this.getWarningTitle(

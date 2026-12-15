@@ -86,4 +86,40 @@ describe('ProjectSelectionComponent', () => {
     expect(fixture.componentInstance.areAllSelected).toBe(false);
     expect(fixture.nativeElement.querySelector('.project-selection')).toBeNull();
   });
+
+  it('displays Package Level column with Top-level, Transitive, or empty values per project', () => {
+    currentProjects.next([
+      {
+        name: 'Api.csproj',
+        fsPath: '/repo/Api.csproj',
+        packages: [{ id: 'Contoso.Widget', version: '1.0.0' }],
+        transitivePackages: [],
+      },
+      {
+        name: 'Worker.csproj',
+        fsPath: '/repo/Worker.csproj',
+        packages: [],
+        transitivePackages: [{ id: 'Contoso.Widget', version: '0.9.0' }],
+      },
+      {
+        name: 'Docs.csproj',
+        fsPath: '/repo/Docs.csproj',
+        packages: [],
+        transitivePackages: [],
+      },
+    ]);
+    const fixture = TestBed.createComponent(ProjectSelectionComponent);
+    const component = fixture.componentInstance;
+    component.packageToChange = { id: 'Contoso.Widget', version: '2.0.0' } as PackageRowModel;
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.project-header')?.textContent).toContain('Package Level');
+    const levels = Array.from(fixture.nativeElement.querySelectorAll('.package-level') as NodeListOf<HTMLElement>).map(
+      (element) => element.textContent?.trim()
+    );
+    expect(levels).toEqual(['Top-level', 'Transitive', '']);
+    expect(component.getInstalledVersion(component.projects[0])).toBe('1.0.0');
+    expect(component.getInstalledVersion(component.projects[1])).toBe('0.9.0');
+    expect(component.getInstalledVersion(component.projects[2])).toBe('');
+  });
 });

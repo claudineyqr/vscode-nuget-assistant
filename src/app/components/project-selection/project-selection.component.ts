@@ -17,6 +17,8 @@ import { BaseComponent } from '../base-component';
 export class ProjectSelectionComponent extends BaseComponent implements OnInit {
   @Input() public packageToChange: PackageRowModel | null = null;
 
+  public readonly topLevelLabel = $localize`:@@projectSelection.packageLevel.topLevel:Top-level`;
+  public readonly transitiveLabel = $localize`:@@projectSelection.packageLevel.transitive:Transitive`;
   public projects: Project[] = [];
   public selectedProjectPaths: string[] = [];
   public showVersion = false;
@@ -48,7 +50,25 @@ export class ProjectSelectionComponent extends BaseComponent implements OnInit {
     if (!packageId) {
       return '';
     }
-    return project.packages.find((installedPackage) => installedPackage.id.toLowerCase() === packageId)?.version ?? '';
+    const directPackage = project.packages.find((installedPackage) => installedPackage.id.toLowerCase() === packageId);
+    if (directPackage) {
+      return directPackage.version;
+    }
+    return project.transitivePackages?.find((transitivePackage) => transitivePackage.id.toLowerCase() === packageId)?.version ?? '';
+  }
+
+  public getPackageLevel(project: Project): string {
+    const packageId = this.packageToChange?.id.toLowerCase();
+    if (!packageId) {
+      return '';
+    }
+    if (project.packages.some((installedPackage) => installedPackage.id.toLowerCase() === packageId)) {
+      return this.topLevelLabel;
+    }
+    if (project.transitivePackages?.some((transitivePackage) => transitivePackage.id.toLowerCase() === packageId)) {
+      return this.transitiveLabel;
+    }
+    return '';
   }
 
   public toggleAll(event: Event): void {

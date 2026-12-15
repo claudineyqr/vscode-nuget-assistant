@@ -92,6 +92,14 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
     return this.projects.length <= 1 || this.selectedProjectPaths.length > 0;
   }
 
+  public get isInstallDisabled(): boolean {
+    return (
+      this.isSelectedVersionInstalled ||
+      !this.hasProjectSelected ||
+      Boolean(this.package?.isTransitive && !this.package.sourceUrl)
+    );
+  }
+
   public get reportAbuseUrl(): string | undefined {
     const packageId = this.package?.id;
     const version = this.selectedVersionObject?.version;
@@ -142,7 +150,7 @@ export class PackageDetailsComponent extends BaseComponent implements OnInit {
         this.updateLoadingState();
         this.packageManager.prepareProjectSelection(selectedPackage);
         if (this.package) {
-          const installedVersion = this.currentCategory === Category.Installed && this.package.isInstalled
+          const installedVersion = this.currentCategory === Category.Installed && (this.package.isInstalled || this.package.isTransitive)
             ? this.package.versions?.find((version) => version.version === this.package?.installedVersion)
             : undefined;
           this.selectedVersion.setValue(installedVersion ?? this.package.versions?.[0]);

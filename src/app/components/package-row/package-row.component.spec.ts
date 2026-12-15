@@ -173,6 +173,29 @@ describe('PackageRowComponent warning indicator', () => {
     expect(warningIcons).toHaveLength(1);
     expect(warningIcons[0].getAttribute('title')).toBe('This package has vulnerabilities');
   });
+
+  it('shows only the Install action and resolved version warning for transitive packages', () => {
+    fixture.componentInstance.package = createPackageRow({
+      version: '2.0.0',
+      installedVersion: '1.0.0',
+      isInstalled: false,
+      isOutdated: false,
+      isTransitive: true,
+      installedVersionMetadata: {
+        ...createCatalogEntry('1.0.0'),
+        vulnerabilities: [{ advisoryUrl: 'https://example.test/advisory', severity: '3' }],
+      },
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('svg.installed-status-icon')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('1.0.0');
+    expect(fixture.nativeElement.textContent).toContain('2.0.0');
+    expect(fixture.nativeElement.querySelector('fa-icon[title]')?.getAttribute('title')).toBe('This package has vulnerabilities');
+    const actionButtons = Array.from(fixture.nativeElement.querySelectorAll('.actions button') as NodeListOf<HTMLButtonElement>);
+    expect(actionButtons).toHaveLength(1);
+    expect(actionButtons[0].getAttribute('title')).toBe('Install Example.Package');
+  });
 });
 
 function createCatalogEntry(version: string): NonNullable<PackageRowModel['installedVersionMetadata']> {

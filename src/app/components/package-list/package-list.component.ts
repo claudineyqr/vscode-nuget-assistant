@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, OnInit } from '@angular/core';
+import { FaIconComponent } from '@fortawesome/angular-fontawesome';
 import { Category } from '../../models/category';
 import { PackageRowModel } from '../../models/package-row-model';
 import { PackageManagerService } from '../../services/package-manager.service';
@@ -16,6 +17,7 @@ import { LoadingSpinnerComponent } from '../loading-spinner/loading-spinner.comp
     styleUrl: './package-list.component.css',
     providers: [SelectionService],
     imports: [
+    FaIconComponent,
     PackageRowComponent,
     LoadingSpinnerComponent
 ],
@@ -30,6 +32,24 @@ export class PackageListComponent extends BaseComponent implements OnInit {
   public currentSelectedPackageSourceUrl: string | null = null;
 
   public isSolutionMode = false;
+
+  public showTransitiveSection = false;
+
+  public isTopLevelExpanded = true;
+
+  public isTransitiveExpanded = true;
+
+  public get isSegmentedView(): boolean {
+    return this.currentSelectedCategory === Category.Installed;
+  }
+
+  public get topLevelPackages(): PackageRowModel[] {
+    return (this.packages ?? []).filter((pkg) => !pkg.isTransitive);
+  }
+
+  public get transitivePackages(): PackageRowModel[] {
+    return (this.packages ?? []).filter((pkg) => Boolean(pkg.isTransitive));
+  }
 
   public get showSelectCheckboxes(): boolean {
     return this.currentSelectedCategory === Category.Updates && this.packages !== null && this.packages.length > 0;
@@ -53,6 +73,17 @@ export class PackageListComponent extends BaseComponent implements OnInit {
     this.subscriptions.add(this.packageManager.isSolutionMode.subscribe((isSolutionMode) => {
       this.isSolutionMode = isSolutionMode;
     }));
+    this.subscriptions.add(this.packageManager.showTransitivePackages?.subscribe((showTransitive) => {
+      this.showTransitiveSection = showTransitive;
+    }));
+  }
+
+  public toggleTopLevel(): void {
+    this.isTopLevelExpanded = !this.isTopLevelExpanded;
+  }
+
+  public toggleTransitive(): void {
+    this.isTransitiveExpanded = !this.isTransitiveExpanded;
   }
 
   public selectAll(event: Event): void {

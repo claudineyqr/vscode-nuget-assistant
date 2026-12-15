@@ -1,4 +1,4 @@
-import { catchError, forkJoin, map, Observable, of, switchMap } from 'rxjs';
+import { catchError, from, map, mergeMap, Observable, of, switchMap, toArray } from 'rxjs';
 import { PackageSource } from '../../shared/models/package-source';
 import { formatErrorMessage } from '../../shared/utils/error-message';
 import { NuGetDataParsingError } from '../../shared/utils/nuget-data-parsing-error';
@@ -29,6 +29,7 @@ type V2FeedPage = { entries: CatalogEntry[]; nextUrl?: string };
 const V2_ACCEPT_HEADER =
   'application/atom+xml, application/atomsvc+xml, application/xml;q=0.9, application/json;q=0.8, */*;q=0.5';
 const SEMVER_LEVEL = '2.0.0';
+const MAX_CONCURRENT_PACKAGE_LOOKUPS = 16;
 
 export class NuGetV2Client {
   public constructor(
@@ -74,29 +75,35 @@ export class NuGetV2Client {
     endpoint: string,
     requiredVersions: Record<string, string> = {}
   ): Observable<PackageRowModel[]> {
-    const requests = packageIds.map((packageId) => {
-      const url = buildV2OperationUrl(endpoint, 'FindPackagesById()', {
-        id: `'${escapeOData(packageId)}'`,
-        semVerLevel: SEMVER_LEVEL,
-      });
-      const requiredVersion = requiredVersions[packageId.toLowerCase()];
-      return this.getAllEntries(url, source.name, 'V2 FindPackagesById()', source.url).pipe(
-        map((entries) =>
-          entries
-            .filter((entry) => includePrerelease || !isPrereleaseVersion(entry.version) || entry.version === requiredVersion)
-            .sort((left, right) => this.versionService.compareSemVers(left.version, right.version))
-        ),
-        map((entries) => catalogEntriesToPackageRow(entries, packageId, source.url)),
-        catchError((error: unknown) => {
-          this.diagnostics.log(
-            `V2 version lookup for package "${packageId}" in source "${source.name}" failed: ${formatErrorMessage(error)}`,
-            'error'
-          );
-          return of(null);
-        })
-      );
-    });
-    return forkJoin(requests).pipe(map((results) => filterAndSortPackageRows(results, query)));
+    if (!packageIds.length) {
+      return of([]);
+    }
+    return from(packageIds).pipe(
+      mergeMap((packageId) => {
+        const url = buildV2OperationUrl(endpoint, 'FindPackagesById()', {
+          id: `'${escapeOData(packageId)}'`,
+          semVerLevel: SEMVER_LEVEL,
+        });
+        const requiredVersion = requiredVersions[packageId.toLowerCase()];
+        return this.getAllEntries(url, source.name, 'V2 FindPackagesById()', source.url).pipe(
+          map((entries) =>
+            entries
+              .filter((entry) => includePrerelease || !isPrereleaseVersion(entry.version) || entry.version === requiredVersion)
+              .sort((left, right) => this.versionService.compareSemVers(left.version, right.version))
+          ),
+          map((entries) => catalogEntriesToPackageRow(entries, packageId, source.url)),
+          catchError((error: unknown) => {
+            this.diagnostics.log(
+              `V2 version lookup for package "${packageId}" in source "${source.name}" failed: ${formatErrorMessage(error)}`,
+              'error'
+            );
+            return of(null);
+          })
+        );
+      }, MAX_CONCURRENT_PACKAGE_LOOKUPS),
+      toArray(),
+      map((results) => filterAndSortPackageRows(results, query))
+    );
   }
 
   private getAllEntries(

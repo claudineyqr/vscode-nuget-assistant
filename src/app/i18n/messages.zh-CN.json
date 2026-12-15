@@ -96,6 +96,8 @@
     "packageList.accessibleLabel": "包",
     "packageList.emptyResult": "未找到包。",
     "packageList.selectAll": "全选",
+    "packageList.topLevelPackages": "顶级包 ({$INTERPOLATION})",
+    "packageList.transitivePackages": "传递包 ({$INTERPOLATION})",
     "packageList.updateSelected.button": "更新",
     "packageRow.authors.prefix": "{$INTERPOLATION} 提供",
     "packageRow.source.prefix": "来源 {$INTERPOLATION}",
@@ -108,6 +110,9 @@
     "packageRow.updateButton.label": "更新 {$INTERPOLATION}",
     "packageSource.all": "全部",
     "projectSelection.installed.column": "已安装",
+    "projectSelection.packageLevel.column": "包级别",
+    "projectSelection.packageLevel.topLevel": "顶级",
+    "projectSelection.packageLevel.transitive": "传递",
     "projectSelection.project.column": "项目",
     "projectSelection.selectAll": "选择所有项目",
     "projectSelection.version.column": "版本",
@@ -124,5 +129,6 @@
     "toolbar.reloadSources.title": "重新加载包源",
     "toolbar.search.accessibleLabel": "搜索包",
     "toolbar.search.placeholder": "搜索",
-    "toolbar.showOnlyVulnerable": "仅显示存在漏洞的包"
+    "toolbar.showOnlyVulnerable": "仅显示存在漏洞的包",
+    "toolbar.showTransitive": "显示传递包"
 }

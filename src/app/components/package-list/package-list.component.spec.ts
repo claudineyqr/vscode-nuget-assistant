@@ -15,12 +15,14 @@ describe('PackageListComponent selection', () => {
   const selectedPackageSourceUrl = new BehaviorSubject<string | null>(null);
   const category = new BehaviorSubject<Category>(Category.Browse);
   const solutionMode = new BehaviorSubject(false);
+  const showTransitivePackages = new BehaviorSubject(false);
   const packageManager = {
     currentPackages: packages,
     currentSelectedPackageId: selectedPackageId,
     currentSelectedPackageSourceUrl: selectedPackageSourceUrl,
     currentCategory: category,
     isSolutionMode: solutionMode,
+    showTransitivePackages,
     installPackages: jest.fn(),
   };
 
@@ -30,6 +32,7 @@ describe('PackageListComponent selection', () => {
     selectedPackageSourceUrl.next(null);
     category.next(Category.Browse);
     solutionMode.next(false);
+    showTransitivePackages.next(false);
     jest.clearAllMocks();
     await TestBed.configureTestingModule({
       imports: [PackageListComponent],
@@ -112,5 +115,52 @@ describe('PackageListComponent selection', () => {
 
     const rows = fixture.debugElement.queryAll(By.directive(PackageRowComponent));
     expect(rows.map((row) => row.componentInstance.isActive)).toEqual([false, true]);
+  });
+
+  it('segments Installed packages into collapsible Top-level and optional Transitive groups with Top-level open by default', () => {
+    const fixture = TestBed.createComponent(PackageListComponent);
+    category.next(Category.Installed);
+    packages.next([
+      {
+        id: 'Top.Package', version: '1.0.0', description: '', authors: '', iconUrl: '', verified: false,
+        installedVersion: '1.0.0', isInstalled: true, isOutdated: false, isTransitive: false, sourceUrl: 'https://nuget.example', versions: undefined,
+      },
+      {
+        id: 'Transitive.Package', version: '2.0.0', description: '', authors: '', iconUrl: '', verified: false,
+        installedVersion: '2.0.0', isInstalled: false, isOutdated: false, isTransitive: true, sourceUrl: 'https://nuget.example', versions: undefined,
+      },
+    ]);
+    fixture.detectChanges();
+
+    const getHeaders = () =>
+      Array.from(fixture.nativeElement.querySelectorAll('.package-section-header') as NodeListOf<HTMLButtonElement>);
+
+    expect(getHeaders().map((header) => header.textContent?.trim())).toEqual(['Top-level packages (1)']);
+    expect(getHeaders()[0].getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.debugElement.queryAll(By.directive(PackageRowComponent)).map((row) => row.componentInstance.package?.id)).toEqual(['Top.Package']);
+
+    showTransitivePackages.next(true);
+    fixture.detectChanges();
+
+    expect(getHeaders().map((header) => header.textContent?.trim())).toEqual([
+      'Top-level packages (1)',
+      'Transitive packages (1)',
+    ]);
+    expect(fixture.debugElement.queryAll(By.directive(PackageRowComponent)).map((row) => row.componentInstance.package?.id)).toEqual([
+      'Top.Package',
+      'Transitive.Package',
+    ]);
+
+    getHeaders()[0].click();
+    fixture.detectChanges();
+    expect(getHeaders()[0].getAttribute('aria-expanded')).toBe('false');
+    expect(fixture.debugElement.queryAll(By.directive(PackageRowComponent)).map((row) => row.componentInstance.package?.id)).toEqual([
+      'Transitive.Package',
+    ]);
+
+    getHeaders()[1].click();
+    fixture.detectChanges();
+    expect(getHeaders()[1].getAttribute('aria-expanded')).toBe('false');
+    expect(fixture.debugElement.queryAll(By.directive(PackageRowComponent))).toHaveLength(0);
   });
 });

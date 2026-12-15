@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { catchError, forkJoin, map, Observable, of, switchMap, tap, throwError } from 'rxjs';
+import { catchError, forkJoin, from, map, mergeMap, Observable, of, switchMap, tap, throwError, toArray } from 'rxjs';
 import { PackageSource } from '../../shared/models/package-source';
 import { NuGetDiagnosticMessage } from '../../shared/models/ui-message';
 import { formatErrorMessage, sanitizeUrl } from '../../shared/utils/error-message';
@@ -37,6 +37,8 @@ const REGISTRATIONS_ENDPOINTS = [
   'RegistrationsBaseUrl/3.0.0-beta',
   'RegistrationsBaseUrl',
 ];
+
+const MAX_CONCURRENT_PACKAGE_LOOKUPS = 16;
 
 @Injectable({
   providedIn: 'root',
@@ -125,50 +127,56 @@ export class NuGetApiService {
     flatContainerEndpoint?: string,
     requiredVersions: Record<string, string> = {}
   ): Observable<PackageRowModel[]> {
-    const requests = packageIds.map((packageId) => {
-      const registrationResponse: Observable<PackageMetaResponse | null> = metaApiUrl
-        ? this.requestJson<PackageMetaResponse>(
-            new URL(`${packageId.toLowerCase()}/index.json`, metaApiUrl).toString(),
-            'V3 package registration',
-            sourceUrl
-          )
-        : of(null);
+    if (!packageIds.length) {
+      return of([]);
+    }
 
-      return registrationResponse.pipe(
-        catchError(() => of(null)),
-        switchMap((packageMeta) => {
-          if (Array.isArray(packageMeta?.items)) {
-            this.logDiagnostic(`V3 package registration index for ${packageId} contains ${packageMeta.items.length} page(s).`);
-            return this.getRegistrationLeafs(packageMeta, sourceUrl);
-          }
-          if (flatContainerEndpoint) {
-            const keys = packageMeta && typeof packageMeta === 'object' ? Object.keys(packageMeta).join(', ') : 'no JSON object';
-            this.logDiagnostic(`V3 package registration for ${packageId} has no items array (fields: ${keys}); using the flat container.`);
-            return this.getFlatContainerEntries(packageId, flatContainerEndpoint, sourceUrl);
-          }
-          this.logDiagnostic(`V3 package registration did not include an items array for ${packageId}.`);
-          return of(null);
-        }),
-        map((leafs) =>
-          Array.isArray(leafs)
-            ? this.filterAndSortCatalogEntries(leafs, includePrerelease, requiredVersions[packageId.toLowerCase()])
-            : null
-        ),
-        map((catalogEntries) => {
-          this.logDiagnostic(`Version lookup for ${packageId} produced ${catalogEntries?.length ?? 0} version(s).`);
-          return catalogEntriesToPackageRow(catalogEntries, packageId, sourceUrl);
-        }),
-        catchError((error: unknown) => {
-          this.logDiagnostic(
-            `Version lookup for package "${packageId}" in source "${sanitizeUrl(sourceUrl)}" failed: ${formatErrorMessage(error)}`,
-            'error'
-          );
-          return of(null);
-        })
-      );
-    });
+    return from(packageIds).pipe(
+      mergeMap((packageId) => {
+        const registrationResponse: Observable<PackageMetaResponse | null> = metaApiUrl
+          ? this.requestJson<PackageMetaResponse>(
+              new URL(`${packageId.toLowerCase()}/index.json`, metaApiUrl).toString(),
+              'V3 package registration',
+              sourceUrl
+            )
+          : of(null);
 
-    return forkJoin(requests).pipe(map((results) => filterAndSortPackageRows(results, query)));
+        return registrationResponse.pipe(
+          catchError(() => of(null)),
+          switchMap((packageMeta) => {
+            if (Array.isArray(packageMeta?.items)) {
+              this.logDiagnostic(`V3 package registration index for ${packageId} contains ${packageMeta.items.length} page(s).`);
+              return this.getRegistrationLeafs(packageMeta, sourceUrl);
+            }
+            if (flatContainerEndpoint) {
+              const keys = packageMeta && typeof packageMeta === 'object' ? Object.keys(packageMeta).join(', ') : 'no JSON object';
+              this.logDiagnostic(`V3 package registration for ${packageId} has no items array (fields: ${keys}); using the flat container.`);
+              return this.getFlatContainerEntries(packageId, flatContainerEndpoint, sourceUrl);
+            }
+            this.logDiagnostic(`V3 package registration did not include an items array for ${packageId}.`);
+            return of(null);
+          }),
+          map((leafs) =>
+            Array.isArray(leafs)
+              ? this.filterAndSortCatalogEntries(leafs, includePrerelease, requiredVersions[packageId.toLowerCase()])
+              : null
+          ),
+          map((catalogEntries) => {
+            this.logDiagnostic(`Version lookup for ${packageId} produced ${catalogEntries?.length ?? 0} version(s).`);
+            return catalogEntriesToPackageRow(catalogEntries, packageId, sourceUrl);
+          }),
+          catchError((error: unknown) => {
+            this.logDiagnostic(
+              `Version lookup for package "${packageId}" in source "${sanitizeUrl(sourceUrl)}" failed: ${formatErrorMessage(error)}`,
+              'error'
+            );
+            return of(null);
+          })
+        );
+      }, MAX_CONCURRENT_PACKAGE_LOOKUPS),
+      toArray(),
+      map((results) => filterAndSortPackageRows(results, query))
+    );
   }
 
   private getFlatContainerEntries(

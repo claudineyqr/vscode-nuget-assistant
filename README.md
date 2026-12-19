@@ -72,7 +72,7 @@ See the [configuration and security guide](docs/configuration.md) for the comple
 
 ## Support and Feedback
 
-If NuGet Assistant saves you time, **[star the project on GitHub](https://github.com/claudineyqr/vscode-nuget-assistant)** and **[leave a Marketplace review](https://marketplace.visualstudio.com/items?itemName=claudineyqr.nuget-assistant&ssr=false#review-details)**. Your feedback helps other .NET developers discover the extension.
+If NuGet Assistant saves you time, **[star the project on GitHub](https://github.com/claudineyqr/vscode-nuget-assistant)** and leave a review on **[Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=claudineyqr.nuget-assistant&ssr=false#review-details)** or **[Open VSX](https://open-vsx.org/extension/claudineyqr/nuget-assistant/reviews)**. Your feedback helps other .NET developers discover the extension.
 
 - [Report a bug or request a feature](https://github.com/claudineyqr/vscode-nuget-assistant/issues)
 - [Browse source code and releases](https://github.com/claudineyqr/vscode-nuget-assistant)

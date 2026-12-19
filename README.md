@@ -1,212 +1,81 @@
 # NuGet Assistant
 
-Manage NuGet packages directly within Visual Studio Code through a modern graphical interface. Search, install, update, and remove packages from .NET projects and solutions without leaving the editor.
+[![Visual Studio Marketplace Version](https://vsmarketplacebadges.dev/version/claudineyqr.nuget-assistant.svg?color=blue)](https://marketplace.visualstudio.com/items?itemName=claudineyqr.nuget-assistant)
+[![Open VSX](https://img.shields.io/open-vsx/v/claudineyqr/nuget-assistant?label=Open%20VSX)](https://open-vsx.org/extension/claudineyqr/nuget-assistant)
+[![License: AGPL-3.0](https://img.shields.io/github/license/claudineyqr/vscode-nuget-assistant)](LICENSE)
 
-## Highlights
+**A visual NuGet package manager for .NET in VS Code and Open VSX-compatible editors.**
 
-- Search, install, update, and remove NuGet packages without leaving VS Code
-- Manage packages across individual projects or entire solutions
-- Support for public and private package feeds
-- Manage NuGet configuration files visually, including package sources, ordering, status, and credentials
-- Built-in Central Package Management support
-- Package vulnerability detection and security advisory links
-- Cross-platform support: Windows, macOS, and Linux
+Search, install, update, and remove packages across projects and solutions—with Central Package Management (CPM), private feeds, `NuGet.Config` editing, and vulnerability insights built in.
 
-## How to Use
+**[Install from Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=claudineyqr.nuget-assistant)** · **[Install from Open VSX](https://open-vsx.org/extension/claudineyqr/nuget-assistant)** · **[View configuration guide](docs/configuration.md)**
 
-### Manage Packages in a Project
+## Install and Get Started
 
-1. In the Explorer, right-click a `.csproj`, `.fsproj`, or `.vbproj` file.
-2. Select **NuGet Assistant: Manage Project Packages**.
+Install NuGet Assistant from either marketplace, or open VS Code Quick Open (`Ctrl+P`) and run:
 
-![Manage Project Packages](docs/instructions/manage-project-packages.webp)
+```text
+ext install claudineyqr.nuget-assistant
+```
 
-### Manage Packages in a Solution
+NuGet Assistant requires a compatible .NET SDK, installed and available in your system `PATH`, to perform package operations.
 
-To manage packages across an entire solution, right-click an `.sln` or `.slnx` file and select **NuGet Assistant: Manage Solution Packages**.
+Then choose an entry point:
 
-![Manage Solution Packages](docs/instructions/manage-solution-packages.webp)
+- **Project:** right-click a `.csproj`, `.fsproj`, or `.vbproj` file and select **NuGet Assistant: Manage Project Packages**.
+- **Solution:** right-click an `.sln` or `.slnx` file and select **NuGet Assistant: Manage Solution Packages**.
+- **NuGet configurations:** run **NuGet Assistant: Manage NuGet Configurations** from the Command Palette—no project or solution is required.
 
-### Manage NuGet Configurations
+## See It in Action
 
-Manage your user-level NuGet configuration files without needing a project or solution open:
+### Manage packages in a project
 
-1. Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and run **NuGet Assistant: Manage NuGet Configurations**, or click the gear icon next to the package source selector in any NuGet Assistant tab.
-2. Add, edit, reorder, enable/disable, or remove package sources and manage private feed credentials.
-3. Select **Save** to apply your changes—all open NuGet Assistant tabs automatically refresh their available package sources.
+Search all configured feeds, choose any available version, review package details, and install, update, or remove packages without leaving your editor.
 
-![Manage NuGet Configurations](docs/instructions/manage-nuget-configurations.webp)
+![Managing NuGet packages in a .NET project with NuGet Assistant](docs/instructions/manage-project-packages.webp)
 
-### Command Palette
+### Manage packages across a solution
 
-All NuGet Assistant commands are available from the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) by searching for `NuGet Assistant`:
+Review and update packages across an entire solution, select target projects, and apply changes to multiple packages at once.
+
+![Managing NuGet packages across a .NET solution with NuGet Assistant](docs/instructions/manage-solution-packages.webp)
+
+### Configure NuGet feeds visually
+
+Add, edit, reorder, enable, disable, or remove package sources and manage private feed credentials without manually editing XML. Saved changes synchronize automatically across open NuGet Assistant tabs.
+
+![Managing NuGet package sources and credentials with NuGet Assistant](docs/instructions/manage-nuget-configurations.webp)
+
+## Why NuGet Assistant?
+
+- **Complete package workflow:** search one feed or all feeds, install any available version, update multiple packages, and uninstall packages.
+- **Project and solution support:** manage `.csproj`, `.fsproj`, and `.vbproj` projects individually or through `.sln` and `.slnx` solutions.
+- **Central Package Management:** add, update, and remove references managed through `Directory.Packages.props`, with automatic CPM detection.
+- **Public and private feeds:** use NuGet V2 and V3 sources, including NuGet.org, Azure Artifacts, GitHub Packages, and compatible private feeds.
+- **Informed package decisions:** inspect descriptions, licenses, dependencies, known vulnerabilities, and security advisories before changing packages.
+- **Flexible package operations:** apply changes through the .NET CLI (`dotnet`) or by editing project files directly.
+- **Integrated editor experience:** works on Windows, macOS, and Linux; adapts to light, dark, and high-contrast themes; and supports English, Brazilian Portuguese, and Simplified Chinese.
+
+## Command Palette
+
+Open the Command Palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and search for `NuGet Assistant`:
 
 - **NuGet Assistant: Manage Project Packages**
 - **NuGet Assistant: Manage Solution Packages**
 - **NuGet Assistant: Manage NuGet Configurations**
 
-## Features
+## Configuration and Security
 
-### Package Management
+NuGet Assistant follows NuGet's configuration hierarchy and provides a visual editor for user-level and additional `NuGet.Config` files. Private feed passwords are masked by default, environment variables are supported, and requests that would send credentials over unencrypted HTTP are blocked unless explicitly allowed.
 
-- Search for packages by name from a specific feed or across **all** configured sources.
-- Install any available package version.
-- Update or uninstall installed packages.
-- Update multiple packages simultaneously.
-- Select the target project before applying changes.
-- Choose how package operations are performed:
-  - Using the .NET CLI (`dotnet`)
-  - By editing project files directly
+See the [configuration and security guide](docs/configuration.md) for the complete settings reference, configuration file locations, private feed examples, environment variables, and HTTP credential protection.
 
-### Package Information
+## Support and Feedback
 
-- View package descriptions, authors, licenses, dependencies, tags, and project links.
-- Review known vulnerabilities and related security advisories before installing or updating packages.
+If NuGet Assistant saves you time, **[star the project on GitHub](https://github.com/claudineyqr/vscode-nuget-assistant)** and **[leave a Marketplace review](https://marketplace.visualstudio.com/items?itemName=claudineyqr.nuget-assistant&ssr=false#review-details)**. Your feedback helps other .NET developers discover the extension.
 
-### Central Package Management
+- [Report a bug or request a feature](https://github.com/claudineyqr/vscode-nuget-assistant/issues)
+- [Browse source code and releases](https://github.com/claudineyqr/vscode-nuget-assistant)
+- [Read the release notes](https://github.com/claudineyqr/vscode-nuget-assistant/releases)
 
-- Full support for **Central Package Management (CPM)**.
-- Add, update, and remove package references managed through `Directory.Packages.props`.
-- Automatically detect projects that use centrally managed package versions.
-
-### Feed Support
-
-Supports NuGet V2 and V3 feeds, including:
-
-- NuGet.org
-- Azure Artifacts
-- GitHub Packages
-- Other compatible private feeds
-
-### NuGet Configuration Management
-
-- Manage user-level `NuGet.Config` and additional configuration files in a dedicated **NuGet Assistant: Manage NuGet Configurations** tab, independent of any open project.
-- Add, edit, rename, reorder, enable, disable, and remove package sources without manually editing XML.
-- Configure, inspect (masked by default), update, or remove credentials for private feeds.
-- Automatically sync saved changes to all open NuGet Assistant package tabs.
-
-### VS Code Integration
-
-- Available from both the Explorer context menu and the Command Palette.
-- Works on Windows, macOS, and Linux.
-- Adapts automatically to light, dark, and high-contrast themes.
-- Supports English, Brazilian Portuguese, and Simplified Chinese.
-- Follows the VS Code display language by default, with an option to override it in settings.
-
-## Requirements
-
-NuGet Assistant requires the .NET SDK to perform package operations.
-
-Make sure a compatible SDK version is installed and available in your system `PATH`.
-
-## Extension Settings
-
-Configure these options in your VS Code User or Workspace settings:
-
-| Setting | Default | Description |
-|----------|----------|-------------|
-| `nuget-assistant.language` | `auto` | Language used by NuGet Assistant. Options: `auto`, `en`, `pt-BR`, and `zh-CN`. When set to `auto`, the extension follows the VS Code display language and falls back to English when necessary. |
-| `nuget-assistant.loggingLevel` | `None` | Controls output channel logging. `None` disables logging, `Error` logs errors only, `Information` logs routine activity, HTTP status codes, and errors, and `Debug` adds detailed HTTP requests and responses, including response bodies up to the configured limit. |
-| `nuget-assistant.debugResponseBodyLimitKb` | `32` | Maximum response body size, in KiB, written to the output channel when `loggingLevel` is `Debug`. Range: `0`–`5120`. Set to `0` to omit response bodies entirely. |
-| `nuget-assistant.allowInsecureHttpCredentials` | `false` | Allows NuGet source credentials to be sent over unencrypted HTTP connections. Enable only for trusted package sources and network environments. |
-| `nuget-assistant.packageExecutionMode` | `projectFile` | Defines how package changes are applied: through the .NET CLI (`dotnet`) or by editing project files directly (`projectFile`). |
-| `nuget-assistant.showTaskWindow` | `false` | Displays package operation progress in the VS Code Tasks window. |
-
-## Package Source Configuration
-
-NuGet Assistant loads package sources using the same configuration hierarchy as NuGet.
-
-Sources are loaded from the following locations, in order:
-
-### User Configuration
-
-- Windows: `%APPDATA%\NuGet\NuGet.Config`
-- macOS/Linux: `~/.nuget/NuGet/NuGet.Config`
-
-### Additional Configuration Files
-
-- Windows: `%APPDATA%\NuGet\config`
-- macOS/Linux: `~/.nuget/NuGet/config`
-
-### Project-Level Configuration
-
-- `NuGet.Config` files located in the project directory and any parent directories.
-
-### Managing Configuration Files
-
-You can manage user-level and additional NuGet configuration files directly inside VS Code through the **NuGet Assistant: Manage NuGet Configurations** tab. Open it from the Command Palette or by selecting the gear button next to the package source selector.
-
-- **Full source management**: Add, edit, rename, reorder (using the up/down arrows), enable, disable, or remove package sources.
-- **Credential management**: Add, update, or remove credentials for private feeds using NuGet's `ClearTextPassword` format. Saved passwords load masked by default with a toggle to show or hide them.
-- **Safe XML editing**: Changes are written only to the selected configuration file while preserving comments, attributes, and unrelated configuration sections.
-- **Automatic file creation**: If the user `NuGet.Config` file does not exist yet, it is created automatically when you save.
-- **Safe editing flow**: Use **Cancel** to discard unsaved edits and reload the file from disk, and receive a confirmation prompt before switching files with unsaved changes.
-- **Live synchronization**: Saving changes in **NuGet Assistant: Manage NuGet Configurations**—or saving a `NuGet.Config` file directly in VS Code—automatically refreshes the package source list in all open NuGet Assistant tabs.
-
-### Example
-
-The following configuration demonstrates how to register public and private package feeds:
-
-```xml
-<configuration>
-  <packageSources>
-    <add key="NuGet.org" value="https://api.nuget.org/v3/index.json" />
-    <add key="Private" value="https://nuget.example.com/v3/index.json" />
-    <add key="GitHub" value="https://nuget.pkg.github.com/NAMESPACE/index.json" />
-  </packageSources>
-</configuration>
-```
-
-## Credentials for Private Feeds
-
-To enable package searches against authenticated feeds, specify credentials under `packageSourceCredentials`:
-
-```xml
-<packageSourceCredentials>
-  <Private>
-    <add key="Username" value="<YOUR-USERNAME>" />
-    <add key="ClearTextPassword" value="<YOUR-PASSWORD>" />
-  </Private>
-  <GitHub>
-    <add key="Username" value="<YOUR-GITHUB-USERNAME>" />
-    <add key="ClearTextPassword" value="<YOUR-TOKEN>" />
-  </GitHub>
-</packageSourceCredentials>
-```
-
-> **Note**
-> NuGet Assistant currently supports only the `ClearTextPassword` credential format. Encrypted `Password` entries are ignored.
-
-### Using Environment Variables
-
-To avoid storing credentials directly in configuration files, reference environment variables using NuGet's `%NAME%` syntax:
-
-```xml
-<packageSourceCredentials>
-  <Private>
-    <add key="Username" value="%YOUR_USERNAME%" />
-    <add key="ClearTextPassword" value="%YOUR_PASSWORD%" />
-  </Private>
-</packageSourceCredentials>
-```
-
-NuGet resolves these variables on Windows, macOS, and Linux.
-
-If an environment variable is not defined, NuGet leaves the placeholder unchanged rather than replacing it with an empty value.
-
-## Credentials over HTTP
-
-By default, NuGet Assistant blocks HTTP requests that would send credentials defined in `packageSourceCredentials`.
-
-HTTPS requests are not affected, and HTTP requests that do not contain credentials continue to work normally.
-
-To allow credentials to be sent over HTTP, enable the following setting:
-
-```json
-{
-  "nuget-assistant.allowInsecureHttpCredentials": true
-}
-```
-
-> **Warning**
-> HTTP connections are not encrypted. Enabling `nuget-assistant.allowInsecureHttpCredentials` may expose credentials to anyone with access to the network traffic. Enable this option only for trusted package sources and trusted network environments.
+NuGet Assistant is free and open source under the [AGPL-3.0 license](LICENSE).

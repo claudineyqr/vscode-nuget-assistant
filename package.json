@@ -1,7 +1,7 @@
 {
   "name": "nuget-assistant",
   "displayName": "NuGet Assistant",
-  "description": "Manage NuGet packages graphically in VS Code. Search, install, update, and remove packages from .NET projects and solutions.",
+  "description": "Manage NuGet packages visually in VS Code: projects, solutions, CPM, private feeds, NuGet.Config, and vulnerability insights.",
   "version": "2.0.0",
   "icon": "images/logo.png",
   "publisher": "claudineyqr",
@@ -14,24 +14,65 @@
   },
   "main": "./dist/src/extension/extension.js",
   "categories": [
+    "Programming Languages",
     "Other"
   ],
   "keywords": [
     "nuget",
-    "package",
+    "nuget-packages",
+    "nuget-manager",
     "package-manager",
+    "package-management",
+    "package-explorer",
+    "visual",
+    "gui",
     "dotnet",
+    "dotnet-core",
     "csharp",
     "c#",
+    "fsharp",
+    "f#",
+    "vbnet",
+    "visual-basic",
     "dependency",
     "dependencies",
+    "solution",
+    "nuget-config",
+    "central-package-management",
+    "cpm",
+    "private-feeds",
+    "azure-artifacts",
+    "github-packages",
+    "vulnerabilities",
     "explorer",
-    "solution"
+    "visual-studio-code",
+    "open-vsx"
+  ],
+  "galleryBanner": {
+    "color": "#1B4F82",
+    "theme": "dark"
+  },
+  "badges": [
+    {
+      "url": "https://img.shields.io/open-vsx/v/claudineyqr/nuget-assistant?label=Open%20VSX",
+      "href": "https://open-vsx.org/extension/claudineyqr/nuget-assistant",
+      "description": "NuGet Assistant on Open VSX"
+    },
+    {
+      "url": "https://img.shields.io/github/license/claudineyqr/vscode-nuget-assistant",
+      "href": "https://github.com/claudineyqr/vscode-nuget-assistant/blob/main/LICENSE",
+      "description": "NuGet Assistant license"
+    }
   ],
   "repository": {
     "type": "git",
     "url": "https://github.com/claudineyqr/vscode-nuget-assistant.git"
   },
+  "homepage": "https://github.com/claudineyqr/vscode-nuget-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/claudineyqr/vscode-nuget-assistant/issues"
+  },
+  "qna": "https://github.com/claudineyqr/vscode-nuget-assistant/issues",
   "license": "SEE LICENSE IN LICENSE",
   "capabilities": {
     "untrustedWorkspaces": {

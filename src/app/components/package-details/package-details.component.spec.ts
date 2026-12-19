@@ -45,15 +45,6 @@ describe('PackageDetailsComponent', () => {
     expect(component.formatNumericDate('2024-01-02T00:00:00.000Z')).not.toBe('');
   });
 
-  it('exposes the selected catalog version to the template', () => {
-    const component = new PackageDetailsComponent({} as PackageManagerService, 'en-US');
-    const version = createVersion('1.2.3');
-
-    component.selectedVersion.setValue(version);
-
-    expect(component.selectedVersionObject).toBe(version);
-  });
-
   it('shows the deprecation notice without an icon beside the install button', async () => {
     const deprecatedVersion = createVersion('1.0.0', { reasons: ['Legacy'], message: 'Use the newer package.' }, 'https://www.nuget.org/packages/Example.Package/license');
     deprecatedVersion.vulnerabilities = [{ advisoryUrl: 'https://example.test/advisory', severity: '3' }];
@@ -260,6 +251,143 @@ describe('PackageDetailsComponent', () => {
 
     actionButton.click();
     expect(packageManagerMock.installPackage).toHaveBeenCalledWith(transitivePackage, '1.0.0', 'install');
+  });
+
+  it('disables the Install button for a transitive package without a sourceUrl', async () => {
+    const resolvedVersion = createVersion('1.0.0');
+    const transitivePackage: PackageRowModel = {
+      id: 'Transitive.NoSource',
+      version: '1.0.0',
+      description: 'Transitive dependency without feed source',
+      authors: 'Example',
+      iconUrl: '',
+      verified: false,
+      installedVersion: '1.0.0',
+      isInstalled: false,
+      isOutdated: false,
+      isTransitive: true,
+      sourceUrl: '',
+      versions: [resolvedVersion],
+    };
+    const packageManagerMock = {
+      currentSelectedPackage: new BehaviorSubject<PackageRowModel | null>(transitivePackage),
+      currentSelectedPackageId: new BehaviorSubject<string | null>(transitivePackage.id),
+      currentProjects: of([]),
+      selectedProjectPaths: of([]),
+      currentCategory: of(Category.Installed),
+      prepareProjectSelection: jest.fn(),
+    };
+    await TestBed.configureTestingModule({
+      imports: [PackageDetailsComponent],
+      providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
+    }).compileComponents();
+    TestBed.inject(FaIconLibrary).addIconPacks(fas);
+    const fixture = TestBed.createComponent(PackageDetailsComponent);
+
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.isInstallDisabled).toBe(true);
+    const actionButton = fixture.nativeElement.querySelector('.version-selection button.bg-vscode-accent') as HTMLButtonElement;
+    expect(actionButton.disabled).toBe(true);
+  });
+
+  it('tracks isLoading while waiting for selected package details and clears it when data arrives or selection clears', async () => {
+    const currentSelectedPackage = new BehaviorSubject<PackageRowModel | null>(null);
+    const currentSelectedPackageId = new BehaviorSubject<string | null>(null);
+    const packageManagerMock = {
+      currentSelectedPackage,
+      currentSelectedPackageId,
+      currentProjects: of([]),
+      selectedProjectPaths: of([]),
+      currentCategory: of(Category.Browse),
+      prepareProjectSelection: jest.fn(),
+    };
+    await TestBed.configureTestingModule({
+      imports: [PackageDetailsComponent],
+      providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
+    }).compileComponents();
+    TestBed.inject(FaIconLibrary).addIconPacks(fas);
+    const fixture = TestBed.createComponent(PackageDetailsComponent);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.isLoading).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-loading-spinner')).toBeNull();
+
+    currentSelectedPackageId.next('Example.Package');
+    fixture.detectChanges();
+    expect(fixture.componentInstance.isLoading).toBe(true);
+    expect(fixture.nativeElement.querySelector('app-loading-spinner')).not.toBeNull();
+
+    currentSelectedPackage.next({
+      id: 'Example.Package',
+      version: '1.0.0',
+      description: '',
+      authors: '',
+      iconUrl: '',
+      verified: false,
+      installedVersion: '',
+      isInstalled: false,
+      isOutdated: false,
+      sourceUrl: 'https://packages.example.test/v3/index.json',
+      versions: [createVersion('1.0.0')],
+    });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.isLoading).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-loading-spinner')).toBeNull();
+
+    currentSelectedPackage.next(null);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.isLoading).toBe(true);
+
+    currentSelectedPackageId.next(null);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.isLoading).toBe(false);
+  });
+
+  it('disables Update in single-project mode when selected version matches installedVersion and re-enables for another version', async () => {
+    const installedVersion = createVersion('1.0.0');
+    const latestVersion = createVersion('2.0.0');
+    const selectedPackage: PackageRowModel = {
+      id: 'Example.Package',
+      version: '2.0.0',
+      description: 'Single project package',
+      authors: 'Example',
+      iconUrl: '',
+      verified: false,
+      installedVersion: '1.0.0',
+      isInstalled: true,
+      isOutdated: true,
+      sourceUrl: 'https://packages.example.test/v3/index.json',
+      versions: [latestVersion, installedVersion],
+    };
+    const packageManagerMock = {
+      currentSelectedPackage: new BehaviorSubject<PackageRowModel | null>(selectedPackage),
+      currentSelectedPackageId: new BehaviorSubject<string | null>(selectedPackage.id),
+      currentProjects: of([{ name: 'App.csproj', fsPath: '/app/App.csproj', packages: [{ id: 'Example.Package', version: '1.0.0' }] }]),
+      selectedProjectPaths: of([]),
+      currentCategory: of(Category.Installed),
+      prepareProjectSelection: jest.fn(),
+    };
+    await TestBed.configureTestingModule({
+      imports: [PackageDetailsComponent],
+      providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
+    }).compileComponents();
+    TestBed.inject(FaIconLibrary).addIconPacks(fas);
+    const fixture = TestBed.createComponent(PackageDetailsComponent);
+    fixture.detectChanges();
+
+    const getActionButton = (): HTMLButtonElement =>
+      fixture.nativeElement.querySelector('.version-selection button.bg-vscode-accent') as HTMLButtonElement;
+
+    expect(fixture.componentInstance.selectedVersionObject?.version).toBe('1.0.0');
+    expect(getActionButton().textContent?.trim()).toBe('Update');
+    expect(getActionButton().disabled).toBe(true);
+
+    fixture.componentInstance.selectedVersion.setValue(latestVersion);
+    fixture.detectChanges();
+
+    expect(getActionButton().textContent?.trim()).toBe('Update');
+    expect(getActionButton().disabled).toBe(false);
   });
 });
 

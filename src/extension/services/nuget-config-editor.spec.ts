@@ -351,4 +351,101 @@ describe('NuGetConfigEditor', () => {
 
     await expect(editor.loadAsync(projectFilePath, userConfigPath())).rejects.toThrow(/invalid XML/i);
   });
+
+  it('preserves clear and remove directives inside packageSources and disabledPackageSources on save', async () => {
+    writeUserConfig(`<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <remove key="legacy" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <disabledPackageSources>
+    <clear />
+    <remove key="old-disabled" />
+    <add key="nuget.org" value="true" />
+  </disabledPackageSources>
+</configuration>`);
+
+    await editor.saveAsync(projectFilePath, userConfigPath(), [
+      { name: 'nuget.org', url: 'https://api.nuget.org/v3/index.json', enabled: false },
+      { name: 'Private', url: 'https://private.example/v3/index.json', enabled: true },
+    ]);
+
+    const text = readUserConfig();
+    const sourcesSection = /<packageSources>([\s\S]*?)<\/packageSources>/.exec(text)?.[1] ?? '';
+    const disabledSection = /<disabledPackageSources>([\s\S]*?)<\/disabledPackageSources>/.exec(text)?.[1] ?? '';
+
+    expect(sourcesSection).toMatch(/<clear\s*\/>/);
+    expect(sourcesSection).toContain('<remove key="legacy"');
+    expect(sourcesSection.indexOf('<clear')).toBeLessThan(sourcesSection.indexOf('<remove key="legacy"'));
+    expect(sourcesSection.indexOf('<remove key="legacy"')).toBeLessThan(sourcesSection.indexOf('key="nuget.org"'));
+
+    expect(disabledSection).toMatch(/<clear\s*\/>/);
+    expect(disabledSection).toContain('<remove key="old-disabled"');
+    expect(disabledSection.indexOf('<clear')).toBeLessThan(disabledSection.indexOf('<remove key="old-disabled"'));
+    expect(disabledSection.indexOf('<remove key="old-disabled"')).toBeLessThan(disabledSection.indexOf('key="nuget.org"'));
+  });
+
+  it('preserves disabled entries and credentials for inherited sources not declared in this file', async () => {
+    writeUserConfig(`<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <add key="Local" value="https://local.example/v3/index.json" />
+  </packageSources>
+  <disabledPackageSources>
+    <add key="Inherited" value="true" />
+  </disabledPackageSources>
+  <packageSourceCredentials>
+    <Inherited>
+      <add key="Username" value="inherited-user" />
+      <add key="ClearTextPassword" value="inherited-pass" />
+    </Inherited>
+  </packageSourceCredentials>
+</configuration>`);
+
+    await editor.saveAsync(projectFilePath, userConfigPath(), [
+      { name: 'Local', url: 'https://updated-local.example/v3/index.json', enabled: true },
+    ]);
+
+    const text = readUserConfig();
+    expect(text).toContain('value="https://updated-local.example/v3/index.json"');
+    expect(text).toContain('<disabledPackageSources>');
+    expect(text).toContain('<add key="Inherited" value="true"');
+    expect(text).toContain('<Inherited>');
+    expect(text).toContain('value="inherited-user"');
+    expect(text).toContain('value="inherited-pass"');
+  });
+
+  it('falls back to copyFile when atomic rename fails and cleans up temp files even if copyFile fails', async () => {
+    const configDir = path.dirname(userConfigPath());
+
+    const renameSpy = jest.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('EXDEV rename failed'));
+    const copySpy = jest.spyOn(fs.promises, 'copyFile');
+    try {
+      await editor.saveAsync(projectFilePath, userConfigPath(), [
+        { name: 'nuget.org', url: 'https://api.nuget.org/v3/index.json', enabled: true },
+      ]);
+
+      expect(copySpy).toHaveBeenCalledTimes(1);
+      expect(readUserConfig()).toContain('https://api.nuget.org/v3/index.json');
+      expect(fs.readdirSync(configDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      renameSpy.mockRestore();
+      copySpy.mockRestore();
+    }
+
+    const failingRenameSpy = jest.spyOn(fs.promises, 'rename').mockRejectedValueOnce(new Error('EXDEV rename failed'));
+    const failingCopySpy = jest.spyOn(fs.promises, 'copyFile').mockRejectedValueOnce(new Error('EACCES copy failed'));
+    try {
+      await expect(editor.saveAsync(projectFilePath, userConfigPath(), [
+        { name: 'Other', url: 'https://other.example/v3/index.json', enabled: true },
+      ])).rejects.toThrow('EXDEV rename failed');
+
+      expect(fs.readdirSync(configDir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      failingRenameSpy.mockRestore();
+      failingCopySpy.mockRestore();
+    }
+  });
 });

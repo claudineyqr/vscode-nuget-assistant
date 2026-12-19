@@ -28,4 +28,20 @@ describe('findFailedPackageIds', () => {
 
     expect(findFailedPackageIds(diagnostics, ['Contoso.Widget'])).toEqual([]);
   });
+
+  it('ignores non-NU error codes and terminates preceding NU error blocks on them', () => {
+    const diagnostics = [
+      'Demo.csproj : error NU1101: Unable to find package Missing.Package.',
+      'Program.cs(10,5): error CS0103: The name Compiler.Package does not exist in the current context',
+      '  detail line mentioning Compiler.Detail.Package',
+      'Demo.csproj : error MSB3021: Unable to copy file for MsBuild.Package.',
+    ].join('\n');
+
+    expect(findFailedPackageIds(diagnostics, [
+      'Missing.Package',
+      'Compiler.Package',
+      'Compiler.Detail.Package',
+      'MsBuild.Package',
+    ])).toEqual(['Missing.Package']);
+  });
 });

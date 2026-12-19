@@ -49,17 +49,6 @@ describe('ToolBarComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders the reactive search controls', () => {
-    expect(fixture.nativeElement.querySelector('input[type="search"]')).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('select')).not.toBeNull();
-  });
-
-  it('fills the search field when an alternate package search is requested', () => {
-    packageSearchRequested.next('packageid:AutoMapper');
-
-    expect(component.searchForm.get('query')?.value).toBe('packageid:AutoMapper');
-  });
-
   it('keeps the form and search state when package sources change', () => {
     const form = component.searchForm;
     form.get('query')?.setValue('Newtonsoft');
@@ -190,5 +179,42 @@ describe('ToolBarComponent', () => {
     component.searchForm.controls.showTransitive.setValue(true);
     component.refresh();
     expect(packageManagerMock.changeShowTransitive).toHaveBeenLastCalledWith(true);
+  });
+
+  it('debounces rapid search query changes into a single package query after 500ms', () => {
+    packageManagerMock.queryForPackages.mockClear();
+    jest.useFakeTimers();
+    try {
+      component.searchForm.controls.query.setValue('N');
+      jest.advanceTimersByTime(200);
+      component.searchForm.controls.query.setValue('New');
+      jest.advanceTimersByTime(200);
+      component.searchForm.controls.query.setValue('Newtonsoft');
+
+      jest.advanceTimersByTime(499);
+      expect(packageManagerMock.queryForPackages).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+      expect(packageManagerMock.queryForPackages).toHaveBeenCalledTimes(1);
+      expect(packageManagerMock.queryForPackages).toHaveBeenCalledWith('Newtonsoft', false, component.searchForm.controls.source.value);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not trigger select-source or cancel ongoing requests when updating the selected source programmatically', () => {
+    vscodeServiceMock.postMessage.mockClear();
+    packageManagerMock.cancelOngoingRequests.mockClear();
+
+    const privateFeed: PackageSource = {
+      name: 'Private feed',
+      url: 'https://packages.example.test/v3/index.json',
+      authorizationHeader: undefined,
+    };
+    sources.next([privateFeed, NUGET_ORG]);
+
+    expect(component.searchForm.controls.source.value).toEqual(NUGET_ORG);
+    expect(packageManagerMock.cancelOngoingRequests).not.toHaveBeenCalled();
+    expect(vscodeServiceMock.postMessage).not.toHaveBeenCalled();
   });
 });

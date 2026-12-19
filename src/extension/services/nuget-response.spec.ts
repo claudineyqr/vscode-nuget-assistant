@@ -18,4 +18,9 @@ describe('decodeNuGetResponseBody', () => {
   it('rejects unsupported response encodings', async () => {
     await expect(decodeNuGetResponseBody(Buffer.from('body'), 'br')).rejects.toThrow('Unsupported NuGet response content encoding: br.');
   });
+
+  it('rejects corrupted gzip payloads with a clear error', async () => {
+    await expect(decodeNuGetResponseBody(Buffer.from('not-a-valid-gzip-stream'), 'gzip'))
+      .rejects.toThrow('The NuGet source returned an invalid gzip response.');
+  });
 });

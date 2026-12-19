@@ -36,12 +36,4 @@ describe('PackageOperationRunner task presentation', () => {
 
     expect(task.presentationOptions).toEqual({ reveal: 2, focus: false });
   });
-
-  it('defaults to silent when the setting is missing', () => {
-    getConfiguration.mockReturnValue({ get: (_key: string, defaultValue: boolean) => defaultValue });
-
-    const task = runner.createTask('add', []);
-
-    expect(task.presentationOptions).toEqual({ reveal: 2, focus: false });
-  });
 });

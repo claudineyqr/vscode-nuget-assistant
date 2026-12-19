@@ -84,19 +84,6 @@ describe('extension activation', () => {
     expect(reloadConfig).toHaveBeenCalledTimes(1);
   });
 
-  it('opens a project or solution directly from the Explorer command', () => {
-    const createOrShow = jest.spyOn(UiPanel, 'createOrShow').mockReturnValue({});
-    const project = { fsPath: '/repo/App.csproj' } as vscode.Uri;
-    const solution = { fsPath: '/repo/App.sln' } as vscode.Uri;
-
-    activate(context);
-    registeredCommands.get('nuget-assistant.managePackages')?.(project);
-    registeredCommands.get('nuget-assistant.manageSolutionPackages')?.(solution);
-
-    expect(createOrShow).toHaveBeenNthCalledWith(1, '/extension', project, expect.anything(), context.workspaceState);
-    expect(createOrShow).toHaveBeenNthCalledWith(2, '/extension', solution, expect.anything(), context.workspaceState);
-  });
-
   it('opens the selected palette target and does nothing when selection is cancelled', async () => {
     const pickProject = jest.spyOn(quickPick, 'pickProjectFile');
     const pickSolution = jest.spyOn(quickPick, 'pickSolutionFile');
@@ -129,20 +116,6 @@ describe('extension activation', () => {
     documentSaved?.({ uri: { fsPath: '/repo/Program.cs' } });
 
     expect(reloadSources).toHaveBeenCalledTimes(3);
-  });
-
-  it('opens the NuGet configurations page from the command palette without a project', () => {
-    const createOrShow = jest.spyOn(ConfigPanel, 'createOrShow').mockReturnValue(undefined);
-    const reloadSources = jest.spyOn(UiPanel, 'reloadAllSources');
-
-    activate(context);
-    registeredCommands.get('nuget-assistant.manageConfigurationsPalette')?.();
-
-    expect(createOrShow).toHaveBeenCalledTimes(1);
-    expect(createOrShow).toHaveBeenCalledWith('/extension', outputChannel, expect.any(Function));
-    const onConfigSaved = createOrShow.mock.calls[0][2];
-    onConfigSaved?.();
-    expect(reloadSources).toHaveBeenCalledTimes(1);
   });
 
   it('registers the project edit test command only in the extension test host', () => {

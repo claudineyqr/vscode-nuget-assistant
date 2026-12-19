@@ -1,11 +1,6 @@
 import { SeverityPipe } from './severity.pipe';
 
 describe('SeverityPipe', () => {
-  test('create an instance', () => {
-    const pipe = new SeverityPipe();
-    expect(pipe).toBeTruthy();
-  });
-
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   test.each<any>([
     ['0', 'low severity'],

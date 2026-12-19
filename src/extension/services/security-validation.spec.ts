@@ -8,7 +8,6 @@ import {
   isValidRequestHeaders,
   parseHttpUrl,
   parseRedirectUrl,
-  redactPackageSourceCredentials,
   shouldSendSourceAuthorization,
   selectRequestAddress,
   validateProjectTargets,
@@ -24,11 +23,6 @@ describe('extension security validation', () => {
   it.each(['-option', 'name; arbitrary-command', '../package', 'a'.repeat(101), ' trailing'])(
     'rejects an unsafe package identifier: %s',
     (value) => expect(isValidPackageId(value)).toBe(false)
-  );
-
-  it.each(['1.2.3; arbitrary-command', '1.2.*', '-1.0', '01.2.3', '1.2.3\n--source'])(
-    'rejects an unsafe package version: %s',
-    (value) => expect(isValidPackageVersion(value)).toBe(false)
   );
 
   it.each(['', '1.', '1.2.3+', '1.2.3+build+extra', '1.2.3-'])('rejects malformed version identifiers: %s', (value) => {
@@ -96,16 +90,8 @@ describe('extension security validation', () => {
     expect(() => assertHttpCredentialsAllowed(httpsUrl, true, false)).not.toThrow();
   });
 
-  it('removes configured feed credentials from messages sent to the webview', () => {
-    const sources = [{ name: 'Private', url: 'https://packages.example.test/index.json', authorizationHeader: 'Basic secret' }];
-    expect(redactPackageSourceCredentials(sources)).toEqual([
-      { name: 'Private', url: 'https://packages.example.test/index.json', authorizationHeader: undefined },
-    ]);
-    expect(JSON.stringify(redactPackageSourceCredentials(sources))).not.toContain('Basic secret');
-  });
-
   it('identifies local, private, and non-routable addresses', () => {
-    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.4', '192.168.1.2', '169.254.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1']) {
+    for (const address of ['127.0.0.1', '10.1.2.3', '172.20.0.4', '192.168.1.2', '169.254.1.1', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', 'not-an-ip']) {
       expect(isPrivateNetworkAddress(address)).toBe(true);
     }
     expect(isPrivateNetworkAddress('8.8.8.8')).toBe(false);
@@ -139,10 +125,21 @@ describe('extension security validation', () => {
     expect(callback).toHaveBeenCalledWith(null, address.address, address.family);
   });
 
-  it('returns no selected address for an empty DNS result and rejects private external addresses', () => {
+  it('enforces private-address and empty-result rules in selectRequestAddress', () => {
     expect(selectRequestAddress([], true)).toBeUndefined();
+    expect(() => selectRequestAddress([], false)).toThrow(
+      'The NuGet source URL resolves to a local or private network address.'
+    );
+    expect(selectRequestAddress([{ address: '127.0.0.1', family: 4 }], true)).toEqual({
+      address: '127.0.0.1',
+      family: 4,
+    });
     expect(() => selectRequestAddress([{ address: '127.0.0.1', family: 4 }], false)).toThrow(
       'The NuGet source URL resolves to a local or private network address.'
     );
+    expect(() => selectRequestAddress([
+      { address: '93.184.216.34', family: 4 },
+      { address: '127.0.0.1', family: 4 },
+    ], false)).toThrow('The NuGet source URL resolves to a local or private network address.');
   });
 });

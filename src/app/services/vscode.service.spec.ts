@@ -14,10 +14,6 @@ describe('VscodeService', () => {
     service = TestBed.inject(VscodeService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('ignores NuGet responses from a different origin', () => {
     const next = jest.fn();
     const subscription = service.requestText('https://feed.example.test', 'https://feed.example.test', {}).subscribe(next);

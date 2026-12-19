@@ -45,7 +45,13 @@ describe('extension localization', () => {
     expect(Object.keys(chinese).sort()).toEqual(englishKeys);
 
     const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../package.json'), 'utf8')) as unknown;
-    const manifestKeys = Array.from(JSON.stringify(manifest).matchAll(/%([^%]+)%/g), (match) => match[1]);
+    const localizedValues = (value: unknown): string[] => {
+      if (typeof value === 'string') return [value];
+      if (Array.isArray(value)) return value.flatMap(localizedValues);
+      if (typeof value === 'object' && value !== null) return Object.values(value).flatMap(localizedValues);
+      return [];
+    };
+    const manifestKeys = localizedValues(manifest).flatMap((value) => /^%([^%]+)%$/.exec(value)?.[1] ?? []);
     expect(manifestKeys.every((key) => Object.prototype.hasOwnProperty.call(english, key))).toBe(true);
 
     for (const key of englishKeys) {

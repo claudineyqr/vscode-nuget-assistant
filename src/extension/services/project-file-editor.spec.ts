@@ -47,6 +47,35 @@ describe('ProjectFileEditor', () => {
     );
   });
 
+  it('adds a package reference to the item group that already contains packages', () => {
+    const original = [
+      '<Project>',
+      '  <ItemGroup>',
+      '    <InternalsVisibleTo Include="Demo.Tests" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <ProjectReference Include="Demo.Domain.csproj" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <SonarQubeSetting Include="sonar.exclusions" />',
+      '  </ItemGroup>',
+      '</Project>',
+      '',
+    ].join('\n');
+    fs.writeFileSync(projectPath, original, 'utf8');
+
+    editor.apply(projectPath, 'Contoso.Widget', '2.1.0');
+
+    const expected = original.replace(
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />',
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />\n    <PackageReference Include="Contoso.Widget" Version="2.1.0" />'
+    );
+    expect(fs.readFileSync(projectPath, 'utf8')).toBe(expected);
+  });
+
   it('updates every matching reference without changing unrelated packages', () => {
     const original = [
       '<Project>',

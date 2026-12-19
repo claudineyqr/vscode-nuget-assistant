@@ -143,28 +143,53 @@ describe('NuGetConfigLoader', () => {
     ]);
   });
 
-  it('reads NuGet.Config from the current platform user profile using the real filesystem', async () => {
-    const userProfileFolder = path.join(temporaryFolder, 'user-profile');
-    const userNuGetFolder = process.platform === 'win32'
-      ? path.join(userProfileFolder, 'AppData', 'Roaming', 'NuGet')
-      : path.join(userProfileFolder, '.nuget', 'NuGet');
-    const configPath = path.join(userNuGetFolder, 'NuGet.Config');
-    const projectFilePath = path.join(projectFolder, 'project.csproj');
-    const sourceUrl = 'https://profile.example/v3/index.json';
-
+  it('merges additional configs alphabetically and lets ancestor project configs override user URLs and credentials', async () => {
     await writeConfig(
-      configPath,
-      `<configuration><packageSources><add key="profile" value="${sourceUrl}" /></packageSources></configuration>`
+      path.join(appDataFolder, 'NuGet', 'NuGet.Config'),
+      `<configuration><packageSources><add key="shared" value="https://user.example/v3/index.json" /><add key="user-only" value="https://user-only.example/v3/index.json" /></packageSources><packageSourceCredentials><shared><add key="Username" value="user-u" /><add key="ClearTextPassword" value="user-p" /></shared></packageSourceCredentials></configuration>`
     );
+    await writeConfig(
+      path.join(appDataFolder, 'NuGet', 'config', '01-first.config'),
+      `<configuration><packageSources><add key="ordered" value="https://first.example/v3/index.json" /><add key="shared" value="https://first-shared.example/v3/index.json" /></packageSources></configuration>`
+    );
+    await writeConfig(
+      path.join(appDataFolder, 'NuGet', 'config', '02-second.config'),
+      `<configuration><packageSources><add key="ordered" value="https://second.example/v3/index.json" /></packageSources></configuration>`
+    );
+    await writeConfig(
+      path.join(temporaryFolder, 'repo', 'NuGet.Config'),
+      `<configuration><packageSources><add key="shared" value="https://repo.example/v3/index.json" /></packageSources><packageSourceCredentials><shared><add key="Username" value="repo-u" /><add key="ClearTextPassword" value="repo-p" /></shared></packageSourceCredentials></configuration>`
+    );
+    await writeConfig(
+      path.join(projectFolder, 'NuGet.Config'),
+      `<configuration><packageSources><add key="shared" value="https://project.example/v3/index.json" /><add key="project-only" value="https://project-only.example/v3/index.json" /></packageSources><packageSourceCredentials><shared><add key="Username" value="project-u" /><add key="ClearTextPassword" value="project-p" /></shared></packageSourceCredentials></configuration>`
+    );
+    const projectFilePath = path.join(projectFolder, 'project.csproj');
     await fs.promises.writeFile(projectFilePath, '');
 
-    const environment: NodeJS.ProcessEnv = process.platform === 'win32'
-      ? { APPDATA: path.dirname(userNuGetFolder) }
-      : { HOME: userProfileFolder };
-    const loader = new NuGetConfigLoader(environment);
+    const loader = new NuGetConfigLoader({ APPDATA: appDataFolder });
 
     await expect(loader.loadAsync(projectFilePath)).resolves.toEqual([
-      { name: 'profile', url: sourceUrl, authorizationHeader: undefined },
+      {
+        name: 'shared',
+        url: 'https://project.example/v3/index.json',
+        authorizationHeader: `Basic ${Buffer.from('project-u:project-p', 'utf8').toString('base64')}`,
+      },
+      {
+        name: 'user-only',
+        url: 'https://user-only.example/v3/index.json',
+        authorizationHeader: undefined,
+      },
+      {
+        name: 'ordered',
+        url: 'https://second.example/v3/index.json',
+        authorizationHeader: undefined,
+      },
+      {
+        name: 'project-only',
+        url: 'https://project-only.example/v3/index.json',
+        authorizationHeader: undefined,
+      },
     ]);
   });
 

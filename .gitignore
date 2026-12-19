@@ -52,3 +52,5 @@ tests/fixtures/CentralPackageHarness/obj/
 tests/fixtures/CentralPackageHarness/bin/
 tests/fixtures/PackageEditHarness/obj/
 tests/fixtures/PackageEditHarness/bin/
+
+.agents/

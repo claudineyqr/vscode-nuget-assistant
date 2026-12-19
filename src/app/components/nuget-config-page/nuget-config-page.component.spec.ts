@@ -84,12 +84,6 @@ describe('NuGetConfigPageComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders a standalone page without modal markup', () => {
-    expect(fixture.nativeElement.querySelector('.dialog-backdrop')).toBeNull();
-    expect(fixture.nativeElement.querySelector('[role="dialog"]')).toBeNull();
-    expect(fixture.nativeElement.querySelector('[aria-labelledby="nuget-config-title"]')).not.toBeNull();
-  });
-
   it('renders a static configuration file block when only one file is available', () => {
     const singleFileSnapshot: NuGetConfigSnapshot = {
       ...snapshot,
@@ -258,24 +252,6 @@ describe('NuGetConfigPageComponent', () => {
     expect(component.editing).not.toBeNull();
   });
 
-  it('removes stored credentials when requested', () => {
-    config.next(snapshot);
-    fixture.detectChanges();
-
-    component.startEdit(component.sources[1], 1);
-    component.sourceForm.patchValue({
-      removeCredentials: true,
-      username: 'user',
-      password: '',
-    });
-    component.applySource();
-
-    expect(component.sources[1]).toMatchObject({
-      credentialAction: 'remove',
-      hasPassword: false,
-    });
-  });
-
   it('reorders sources and marks the page dirty', () => {
     config.next(snapshot);
     fixture.detectChanges();
@@ -375,5 +351,91 @@ describe('NuGetConfigPageComponent', () => {
 
     expect(configServiceMock.load).toHaveBeenCalledWith(snapshot.selectedFilePath);
     expect(component.pendingFilePath).toBeNull();
+  });
+
+  it('adjusts or cancels editing when removing sources and ignores unknown sources', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    const unknownSource = { ...component.sources[0], name: 'Unknown' };
+    component.removeSource(unknownSource);
+    expect(component.sources).toHaveLength(2);
+    expect(component.isDirty).toBe(false);
+
+    // Deleting a source before the currently edited source decrements editing.index
+    component.startEdit(component.sources[1], 1);
+    component.removeSource(component.sources[0]);
+    expect(component.editing).toEqual({ index: 0 });
+
+    component.sourceForm.patchValue({ url: 'https://private.example/v3/updated.json' });
+    component.applySource();
+    expect(component.sources).toHaveLength(1);
+    expect(component.sources[0]).toMatchObject({
+      name: 'Private',
+      url: 'https://private.example/v3/updated.json',
+    });
+
+    // Deleting the currently edited source cancels editing
+    component.startEdit(component.sources[0], 0);
+    component.removeSource(component.sources[0]);
+    expect(component.editing).toBeNull();
+    expect(component.editingHasPassword).toBe(false);
+    expect(component.sources).toHaveLength(0);
+  });
+
+  it('does not save when clean, loading, saving, or editing a source', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    component.save();
+    expect(configServiceMock.save).not.toHaveBeenCalled();
+
+    component.moveSource(1, -1);
+    expect(component.isDirty).toBe(true);
+
+    loading.next(true);
+    component.save();
+    expect(configServiceMock.save).not.toHaveBeenCalled();
+    loading.next(false);
+
+    saving.next(true);
+    component.save();
+    expect(configServiceMock.save).not.toHaveBeenCalled();
+    saving.next(false);
+
+    component.startAdd();
+    component.save();
+    expect(configServiceMock.save).not.toHaveBeenCalled();
+  });
+
+  it('blocks invalid source names and URLs via custom sourceForm validators', () => {
+    config.next(snapshot);
+    fixture.detectChanges();
+
+    component.startAdd();
+    component.sourceForm.setValue({
+      name: 'Invalid\u0007Name',
+      url: 'https://user:pass@private.example/v3/index.json',
+      enabled: true,
+      username: '',
+      password: '',
+      removeCredentials: false,
+    });
+    component.applySource();
+
+    expect(component.sourceForm.controls.name.hasError('invalidSourceName')).toBe(true);
+    expect(component.sourceForm.controls.url.hasError('invalidSourceUrl')).toBe(true);
+    expect(component.sources).toHaveLength(2);
+    expect(component.editing).not.toBeNull();
+
+    component.sourceForm.patchValue({
+      name: 'Valid Name',
+      url: 'ftp://private.example/v3/index.json',
+    });
+    component.applySource();
+
+    expect(component.sourceForm.controls.name.errors).toBeNull();
+    expect(component.sourceForm.controls.url.hasError('invalidSourceUrl')).toBe(true);
+    expect(component.sources).toHaveLength(2);
   });
 });

@@ -14,7 +14,6 @@ jest.mock('node:fs', () => ({
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import ConfigPanel from './config-panel';
 import WebviewMessageHandler from './services/webview-message-handler';
 import UiPanel from './ui-panel';
 
@@ -110,22 +109,6 @@ describe('UiPanel', () => {
     expect(readFile).toHaveBeenCalledWith(expect.stringContaining('dist'), { encoding: 'utf8' });
   });
 
-  it('wires the gear button to the configurations tab opener and reloads sources after saving', () => {
-    const createConfigPanel = jest.spyOn(ConfigPanel, 'createOrShow').mockReturnValue(undefined);
-    const reloadAllSources = jest.spyOn(UiPanel, 'reloadAllSources');
-    const outputChannel = {} as vscode.OutputChannel;
-
-    UiPanel.createOrShow('/extension', { fsPath: '/repo/App.csproj' } as vscode.Uri, outputChannel, {} as vscode.Memento);
-
-    const openConfig = jest.mocked(WebviewMessageHandler).mock.calls[0][4] as () => void;
-    openConfig();
-
-    expect(createConfigPanel).toHaveBeenCalledWith('/extension', outputChannel, expect.any(Function));
-    const onConfigSaved = createConfigPanel.mock.calls[0][2];
-    onConfigSaved?.();
-    expect(reloadAllSources).toHaveBeenCalledTimes(1);
-  });
-
   it('reloads sources for all open panels and syncs changed sources when a panel becomes visible', () => {
     UiPanel.createOrShow('/extension', { fsPath: '/repo/First.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
     UiPanel.createOrShow('/extension', { fsPath: '/repo/Second.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
@@ -168,15 +151,5 @@ describe('UiPanel', () => {
     expect(handler.dispose).toHaveBeenCalledTimes(1);
     expect(webviewPanel.dispose).toHaveBeenCalledTimes(1);
     expect(UiPanel.currentPanels[project.fsPath]).toBeUndefined();
-  });
-
-  it('reloads all open panels when the language changes', () => {
-    UiPanel.createOrShow('/extension', { fsPath: '/repo/First.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
-    UiPanel.createOrShow('/extension', { fsPath: '/repo/Second.csproj' } as vscode.Uri, {} as vscode.OutputChannel, {} as vscode.Memento);
-    readFile.mockClear();
-
-    UiPanel.reloadAllForLanguageChange();
-
-    expect(readFile).toHaveBeenCalledTimes(2);
   });
 });

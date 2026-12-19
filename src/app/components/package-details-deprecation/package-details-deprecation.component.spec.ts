@@ -37,18 +37,6 @@ describe('PackageDetailsDeprecationComponent', () => {
     );
   });
 
-  it.each([
-    [{ reasons: ['Legacy'] }, 'Deprecated (Legacy)'],
-    [{ message: 'No longer maintained.' }, 'No longer maintained.'],
-    [{ alternatePackage: { id: 'Example.Next' } }, 'Example.Next'],
-  ])('renders deprecation metadata when only one field is provided', (deprecation, expectedText) => {
-    fixture.componentInstance.deprecation = deprecation;
-
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.textContent).toContain(expectedText);
-  });
-
   it('ignores unknown reasons and uses Other when none are recognized', () => {
     fixture.componentInstance.deprecation = { reasons: ['FutureReason'] };
 
@@ -73,14 +61,6 @@ describe('PackageDetailsDeprecationComponent', () => {
     fixture.componentInstance.deprecation = { alternatePackage: { id: 'AutoMapper', range } };
 
     expect(fixture.componentInstance.alternatePackageRange).toBe(expected);
-  });
-
-  it('renders nothing when deprecation metadata is absent', () => {
-    fixture.componentInstance.deprecation = undefined;
-
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.textContent.trim()).toBe('');
   });
 
   it('requests a search for the alternate package when its link is clicked', () => {

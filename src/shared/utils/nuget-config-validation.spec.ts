@@ -37,6 +37,14 @@ describe('nuget-config-validation', () => {
       expect(isValidNuGetConfigSourceUrl('https://example.com/index.json\n')).toBe(false);
       expect(isValidNuGetConfigSourceUrl('a'.repeat(4097))).toBe(false);
     });
+
+    it('rejects disallowed URL schemes and credentialed file URLs', () => {
+      expect(isValidNuGetConfigSourceUrl('javascript:alert(1)')).toBe(false);
+      expect(isValidNuGetConfigSourceUrl('data:text/plain,hi')).toBe(false);
+      expect(isValidNuGetConfigSourceUrl('ftp://example.com')).toBe(false);
+      expect(isValidNuGetConfigSourceUrl('smb://server/share')).toBe(false);
+      expect(isValidNuGetConfigSourceUrl('file://user:pass@host/share')).toBe(false);
+    });
   });
 
   describe('isValidNuGetConfigCredentialValue', () => {

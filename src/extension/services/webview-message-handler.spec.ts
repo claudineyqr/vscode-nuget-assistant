@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import NuGetConfigLoader from './nuget-config-loader';
 import ProjectFileLoader from './project-file-loader';
+import SolutionLoader from './solution-loader';
 import WebviewMessageHandler from './webview-message-handler';
 
 describe('WebviewMessageHandler', () => {
@@ -12,12 +13,14 @@ describe('WebviewMessageHandler', () => {
     [vscode.tasks, 'onDidEndTask'],
   ] as const;
 
-  const stubVscodeHost = () => {
+  const stubVscodeHost = (configOverrides: Record<string, unknown> = {}) => {
     const originals = descriptors.map(([target, key]) => [target, key, Object.getOwnPropertyDescriptor(target, key)] as const);
     let onConfigChanged: (() => void) | undefined;
     Object.defineProperty(vscode.workspace, 'getConfiguration', {
       configurable: true,
-      value: jest.fn(() => ({ get: (_key: string, fallback: unknown) => fallback })),
+      value: jest.fn(() => ({
+        get: (key: string, fallback: unknown) => (key in configOverrides ? configOverrides[key] : fallback),
+      })),
     });
     Object.defineProperty(vscode.workspace, 'onDidChangeConfiguration', {
       configurable: true,
@@ -119,25 +122,77 @@ describe('WebviewMessageHandler', () => {
     }
   });
 
-  it('cancels active HTTP requests on source change and forwards task cancellation & disposal', () => {
-    const httpClient = { cancelAll: jest.fn() };
-    const taskManager = { cancelTasks: jest.fn(), dispose: jest.fn() };
-    const workspaceState = { update: jest.fn() };
-    const handler = Object.assign(Object.create(WebviewMessageHandler.prototype), {
-      httpClient,
-      taskManager,
-      workspaceState,
-      configuredSources: [],
-      disposables: [],
-    }) as { handleMessage(message: unknown): void; dispose(): void };
+  it.each(['.sln', '.slnx'])('loads a %s solution via SolutionLoader and posts a project-set message', async (extension) => {
+    const host = stubVscodeHost();
+    let receiveMessage: ((message: unknown) => void) | undefined;
+    const webview = {
+      postMessage: jest.fn().mockResolvedValue(true),
+      onDidReceiveMessage: jest.fn((callback: (message: unknown) => void) => { receiveMessage = callback; }),
+    };
+    const solutionPath = path.resolve('workspace', `Demo${extension}`);
+    const projectSet = {
+      name: `Demo${extension}`,
+      fsPath: solutionPath,
+      projects: [{ name: 'App.csproj', fsPath: path.resolve('workspace', 'App.csproj'), packages: [] }],
+    };
+    const loadSolution = jest.spyOn(SolutionLoader.prototype, 'loadAsync').mockResolvedValue(projectSet);
+    const loadSources = jest.spyOn(NuGetConfigLoader.prototype, 'loadAsync').mockResolvedValue([]);
 
-    handler.handleMessage({ command: 'select-source', sourceUrl: '' });
-    handler.handleMessage({ command: 'cancel-package-operation' });
-    handler.dispose();
+    try {
+      const handler = new WebviewMessageHandler(
+        webview as never,
+        solutionPath,
+        { appendLine: jest.fn() } as never,
+        { get: jest.fn(() => undefined), update: jest.fn() } as never
+      );
 
-    expect(httpClient.cancelAll).toHaveBeenCalledTimes(2);
-    expect(taskManager.cancelTasks).toHaveBeenCalledTimes(1);
-    expect(taskManager.dispose).toHaveBeenCalledTimes(1);
+      receiveMessage?.({ command: 'load-project' });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(loadSolution).toHaveBeenCalledWith(solutionPath);
+      expect(webview.postMessage).toHaveBeenCalledWith({ type: 'project-set', data: projectSet });
+      handler.dispose();
+    } finally {
+      loadSolution.mockRestore();
+      loadSources.mockRestore();
+      host.restore();
+    }
+  });
+
+  it('logs the error and shows an error toast when load-project fails', async () => {
+    const host = stubVscodeHost({ loggingLevel: 'Information' });
+    let receiveMessage: ((message: unknown) => void) | undefined;
+    const webview = {
+      postMessage: jest.fn().mockResolvedValue(true),
+      onDidReceiveMessage: jest.fn((callback: (message: unknown) => void) => { receiveMessage = callback; }),
+    };
+    const outputChannel = { appendLine: jest.fn() };
+    const loadProject = jest.spyOn(ProjectFileLoader.prototype, 'loadProjectAsync').mockRejectedValue(new Error('unreadable csproj'));
+    const loadSources = jest.spyOn(NuGetConfigLoader.prototype, 'loadAsync').mockResolvedValue([]);
+    const showError = jest.spyOn(vscode.window, 'showErrorMessage');
+    showError.mockClear();
+
+    try {
+      const handler = new WebviewMessageHandler(
+        webview as never,
+        path.resolve('workspace', 'Broken.csproj'),
+        outputChannel as never,
+        { get: jest.fn(() => undefined), update: jest.fn() } as never
+      );
+
+      receiveMessage?.({ command: 'load-project' });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+      expect(outputChannel.appendLine).toHaveBeenCalledWith(expect.stringContaining('Error loading project: unreadable csproj'));
+      expect(showError).toHaveBeenCalledWith(expect.stringContaining('unreadable csproj'));
+      handler.dispose();
+    } finally {
+      loadProject.mockRestore();
+      loadSources.mockRestore();
+      showError.mockRestore();
+      host.restore();
+    }
   });
 
   it('reports package changes after project reload finishes and clears indicator on failure', async () => {

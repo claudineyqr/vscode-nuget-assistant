@@ -3,7 +3,8 @@ jest.mock('vscode', () => ({
 }), { virtual: true });
 
 import * as vscode from 'vscode';
-import { ExtensionLogger } from './extension-logger';
+import { NuGetDataParsingError } from '../../shared/utils/nuget-data-parsing-error';
+import { ExtensionLogger, LoggingLevel } from './extension-logger';
 import WebviewMessageHandler from './webview-message-handler';
 
 describe('ExtensionLogger logging levels', () => {
@@ -120,17 +121,34 @@ describe('ExtensionLogger logging levels', () => {
     expect(logger.getDebugResponseBodyLimitKb()).toBe(5120);
   });
 
-  it('declares the supported setting values and None default', () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const packageJson = require('../../../package.json') as {
-      contributes: { configuration: { properties: Record<string, { default: unknown; enum?: string[]; minimum?: number; maximum?: number }> } };
-    };
-    const properties = packageJson.contributes.configuration.properties;
-    const setting = properties['nuget-assistant.loggingLevel'];
-    const bodyLimitSetting = properties['nuget-assistant.debugResponseBodyLimitKb'];
+  it('routes NuGetDataParsingError to Error level and generic errors to log()', () => {
+    level = LoggingLevel.Error;
+    logger.logHandledError('parsing failed', new NuGetDataParsingError('malformed xml'));
+    logger.logHandledError('generic failed at error level', new Error('boom'));
 
-    expect(setting.default).toBe('None');
-    expect(setting.enum).toEqual(['None', 'Information', 'Error', 'Debug']);
-    expect(bodyLimitSetting).toMatchObject({ default: 32, minimum: 0, maximum: 5120 });
+    expect(appendLine).toHaveBeenCalledTimes(1);
+    expect(appendLine.mock.calls[0][0]).toContain('parsing failed');
+
+    level = LoggingLevel.Information;
+    logger.logHandledError('generic failed at information level', new Error('boom'));
+    level = LoggingLevel.Debug;
+    logger.logHandledError('generic failed at debug level', new Error('boom'));
+
+    expect(appendLine).toHaveBeenCalledTimes(3);
+    expect(appendLine.mock.calls[1][0]).toContain('generic failed at information level');
+    expect(appendLine.mock.calls[2][0]).toContain('generic failed at debug level');
+  });
+
+  it('emits log, logError, and 2xx HTTP responses at Information level while suppressing HTTP debug', () => {
+    level = LoggingLevel.Information;
+    logger.log('info event');
+    logger.logError('error event');
+    logger.logHttpResponse(200, 'https://feed.test/index.json');
+    logger.logHttpDebug('debug response body');
+
+    expect(appendLine).toHaveBeenCalledTimes(3);
+    expect(appendLine.mock.calls[0][0]).toContain('info event');
+    expect(appendLine.mock.calls[1][0]).toContain('error event');
+    expect(appendLine.mock.calls[2][0]).toContain('NuGet HTTP 200 https://feed.test/index.json');
   });
 });

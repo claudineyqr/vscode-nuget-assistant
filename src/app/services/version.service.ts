@@ -32,11 +32,11 @@ export class VersionService {
 
     const revision1 = Number(v1.split('.').pop()) || 0;
     const revision2 = Number(v2.split('.').pop()) || 0;
-    if (revision2 < revision1) {
-      return 1;
-    }
-    if (revision2 > revision1) {
+    if (revision1 > revision2) {
       return -1;
+    }
+    if (revision1 < revision2) {
+      return 1;
     }
     return 0;
   }

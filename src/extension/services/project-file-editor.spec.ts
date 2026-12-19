@@ -1,3 +1,11 @@
+jest.mock('node:fs', () => {
+  const actual = jest.requireActual<typeof import('node:fs')>('node:fs');
+  return {
+    ...actual,
+    writeFileSync: jest.fn(actual.writeFileSync),
+  };
+});
+
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -37,6 +45,35 @@ describe('ProjectFileEditor', () => {
     expect(fs.readFileSync(projectPath, 'utf8')).toBe(
       '<Project>\n  <ItemGroup>\n    <PackageReference Include="Contoso.Widget" Version="2.1.0" />\n  </ItemGroup>\n</Project>\n'
     );
+  });
+
+  it('adds a package reference to the item group that already contains packages', () => {
+    const original = [
+      '<Project>',
+      '  <ItemGroup>',
+      '    <InternalsVisibleTo Include="Demo.Tests" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <ProjectReference Include="Demo.Domain.csproj" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />',
+      '  </ItemGroup>',
+      '  <ItemGroup>',
+      '    <SonarQubeSetting Include="sonar.exclusions" />',
+      '  </ItemGroup>',
+      '</Project>',
+      '',
+    ].join('\n');
+    fs.writeFileSync(projectPath, original, 'utf8');
+
+    editor.apply(projectPath, 'Contoso.Widget', '2.1.0');
+
+    const expected = original.replace(
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />',
+      '    <PackageReference Include="Existing.Package" Version="1.0.0" />\n    <PackageReference Include="Contoso.Widget" Version="2.1.0" />'
+    );
+    expect(fs.readFileSync(projectPath, 'utf8')).toBe(expected);
   });
 
   it('updates every matching reference without changing unrelated packages', () => {
@@ -203,11 +240,34 @@ describe('ProjectFileEditor', () => {
     expect(fs.readFileSync(centralPath, 'utf8')).toContain('Version="2.0.0"');
   });
 
-  it('throws when removing a package that is not referenced', () => {
-    fs.writeFileSync(projectPath, '<Project></Project>', 'utf8');
+  it('rolls back the project file if writing Directory.Packages.props fails mid-transaction', () => {
+    const projectOriginal = '<Project>\n  <ItemGroup>\n    <PackageReference Include="Contoso.Widget" Version="1.0.0" />\n  </ItemGroup>\n</Project>\n';
+    const centralPath = path.join(tempFolder, 'Directory.Packages.props');
+    const centralOriginal = '<Project>\n  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>\n  <ItemGroup>\n    <PackageVersion Include="Contoso.Widget" Version="1.0.0" />\n  </ItemGroup>\n</Project>\n';
+    fs.writeFileSync(projectPath, projectOriginal, 'utf8');
+    fs.writeFileSync(centralPath, centralOriginal, 'utf8');
 
-    expect(() => editor.apply(projectPath, 'Missing.Package', undefined))
-      .toThrow('Package Missing.Package is not referenced by Demo.csproj.');
-    expect(fs.readFileSync(projectPath, 'utf8')).toBe('<Project></Project>');
+    const actualWriteFileSync = jest.requireActual<typeof import('node:fs')>('node:fs').writeFileSync;
+    const writeFileSyncMock = fs.writeFileSync as jest.MockedFunction<typeof fs.writeFileSync>;
+    let failedCentralWrite = false;
+    let projectWasWrittenBeforeFailure = false;
+    writeFileSyncMock.mockImplementation((target, data, options) => {
+      if (target === centralPath && !failedCentralWrite) {
+        failedCentralWrite = true;
+        projectWasWrittenBeforeFailure = fs.readFileSync(projectPath, 'utf8') !== projectOriginal;
+        throw new Error('central write failed');
+      }
+      return actualWriteFileSync(target, data, options);
+    });
+
+    try {
+      expect(() => editor.apply(projectPath, 'Contoso.Widget', '2.0.0')).toThrow('central write failed');
+    } finally {
+      writeFileSyncMock.mockImplementation(actualWriteFileSync);
+    }
+
+    expect(projectWasWrittenBeforeFailure).toBe(true);
+    expect(fs.readFileSync(projectPath, 'utf8')).toBe(projectOriginal);
+    expect(fs.readFileSync(centralPath, 'utf8')).toBe(centralOriginal);
   });
 });

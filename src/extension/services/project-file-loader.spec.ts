@@ -139,4 +139,35 @@ describe('ProjectFileLoader', () => {
       await fs.rm(temporaryFolder, { recursive: true, force: true });
     }
   });
+
+  it('prefers VersionOverride attribute and child element over Version and central PackageVersion', async () => {
+    const temporaryFolder = await fs.mkdtemp(path.join(os.tmpdir(), 'nuget-assistant-project-'));
+    const projectFilePath = path.join(temporaryFolder, 'App.csproj');
+    await fs.writeFile(
+      path.join(temporaryFolder, 'Directory.Packages.props'),
+      '<Project><ItemGroup><PackageVersion Include="Attr.Package" Version="1.0.0" /><PackageVersion Include="Elem.Package" Version="1.0.0" /><PackageVersion Include="CentralOnly.Package" Version="1.0.0" /></ItemGroup></Project>'
+    );
+    await fs.writeFile(
+      projectFilePath,
+      [
+        '<Project><ItemGroup>',
+        '<PackageReference Include="Attr.Package" Version="2.0.0" VersionOverride="3.0.0" />',
+        '<PackageReference Include="Elem.Package" Version="2.0.0"><Version>2.5.0</Version><VersionOverride>4.0.0</VersionOverride></PackageReference>',
+        '<PackageReference Include="CentralOnly.Package" />',
+        '</ItemGroup></Project>',
+      ].join('')
+    );
+
+    try {
+      const project = await new ProjectFileLoader().loadProjectAsync(projectFilePath);
+
+      expect(project.packages).toEqual([
+        { id: 'Attr.Package', version: '3.0.0' },
+        { id: 'Elem.Package', version: '4.0.0' },
+        { id: 'CentralOnly.Package', version: '1.0.0' },
+      ]);
+    } finally {
+      await fs.rm(temporaryFolder, { recursive: true, force: true });
+    }
+  });
 });

@@ -192,7 +192,12 @@ function updateReferences(content: string, matches: PackageReferenceMatch[], ver
 
 function insertItem(content: string, elementName: string, item: string): string {
   const lineEnding = content.includes('\r\n') ? '\r\n' : '\n';
-  const itemGroup = /<ItemGroup\b[^>]*>[\s\S]*?<\/ItemGroup\s*>/i.exec(content);
+  const itemGroups = Array.from(content.matchAll(/<ItemGroup\b[^>]*>[\s\S]*?<\/ItemGroup\s*>/gi));
+  const itemPattern = new RegExp(String.raw`<${elementName}\b`, 'i');
+  const itemGroup = itemGroups.find((group) => {
+    const searchable = group[0].replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\r\n]/g, ' '));
+    return itemPattern.test(searchable);
+  }) ?? itemGroups[0];
   if (itemGroup) {
     const closeOffset = itemGroup.index + itemGroup[0].lastIndexOf('</ItemGroup');
     const groupIndent = getIndent(content, itemGroup.index);

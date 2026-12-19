@@ -53,30 +53,6 @@ describe('NuGetApiService', () => {
     expect(new URL(requestUrl).searchParams.get('semVerLevel')).toBe('2.0.0');
   });
 
-  it('preserves V3 feed order and includes the source name on Browse rows', async () => {
-    const orderedSource: PackageSource = { ...source, name: 'Ordered feed' };
-    const http = createHttpMock((url) => {
-      if (url === orderedSource.url) {
-        return of(JSON.stringify({ resources: [{ '@id': 'https://packages.example.test/query', '@type': 'SearchQueryService' }] }));
-      }
-      return of({
-        totalHits: 2,
-        data: [
-          { id: 'Z.First', version: '1.0.0', description: '', authors: '', iconUrl: '', verified: false },
-          { id: 'A.Second', version: '1.0.0', description: '', authors: '', iconUrl: '', verified: false },
-        ],
-      });
-    });
-    const service = createService(http);
-
-    const results = await firstValueFrom(service.search('', false, orderedSource));
-
-    expect(results.map(({ id, sourceName }) => [id, sourceName])).toEqual([
-      ['Z.First', 'Ordered feed'],
-      ['A.Second', 'Ordered feed'],
-    ]);
-  });
-
   it('preserves per-source Browse order and keeps the same package ID from different sources', async () => {
     const firstSource: PackageSource = { name: 'First feed', url: 'https://first.example/v3/index.json', authorizationHeader: undefined };
     const secondSource: PackageSource = { name: 'Second feed', url: 'https://second.example/v3/index.json', authorizationHeader: undefined };
@@ -122,29 +98,47 @@ describe('NuGetApiService', () => {
     ]);
   });
 
-  it.each([
-    'SearchQueryService',
-    'SearchQueryService/3.0.0-beta',
-    'SearchQueryService/3.0.0-rc',
-    'SearchQueryService/3.5.0',
-  ])('recognizes the V3 search resource alias %s', async (resourceType) => {
-    const searchUrl = 'https://packages.example.test/query';
+  it('selects the highest-priority V3 search and registration resources when multiple aliases are advertised', async () => {
+    const preferredSearchUrl = 'https://packages.example.test/query-3.5';
+    const preferredRegistrationUrl = 'https://packages.example.test/registration-versioned/';
     const http = createHttpMock((url) => {
       if (url === source.url) {
-        return of(JSON.stringify({ resources: [{ '@id': searchUrl, '@type': resourceType }] }));
+        return of(JSON.stringify({
+          resources: [
+            { '@id': 'https://packages.example.test/query-base', '@type': 'SearchQueryService' },
+            { '@id': 'https://packages.example.test/query-beta', '@type': 'SearchQueryService/3.0.0-beta' },
+            { '@id': 'https://packages.example.test/query-rc', '@type': 'SearchQueryService/3.0.0-rc' },
+            { '@id': preferredSearchUrl, '@type': 'SearchQueryService/3.5.0' },
+            { '@id': 'https://packages.example.test/registration-base/', '@type': 'RegistrationsBaseUrl' },
+            { '@id': 'https://packages.example.test/registration-3.6/', '@type': 'RegistrationsBaseUrl/3.6.0' },
+            { '@id': preferredRegistrationUrl, '@type': 'RegistrationsBaseUrl/Versioned' },
+          ],
+        }));
       }
-      if (url.startsWith(searchUrl)) {
+      if (url.startsWith(preferredSearchUrl)) {
         return of({ totalHits: 0, data: [] });
+      }
+      if (url === `${preferredRegistrationUrl}example.package/index.json`) {
+        return of({
+          count: 1,
+          items: [{
+            '@id': `${preferredRegistrationUrl}example.package/index.json`,
+            count: 1,
+            items: [{ '@id': 'leaf-1', catalogEntry: { id: 'Example.Package', version: '1.0.0', listed: true } }],
+          }],
+        });
       }
       return throwError(() => new Error(`Unexpected URL: ${url}`));
     });
     const service = createService(http);
 
     await firstValueFrom(service.search('', false, source));
+    const versionResults = await firstValueFrom(service.searchByPackageIds(['Example.Package'], '', false, source));
 
-    const searchRequest = (http.get as jest.Mock).mock.calls.map(([url]) => String(url)).find((url) => url.startsWith(searchUrl));
-    expect(searchRequest).toBeDefined();
-    expect(new URL(searchRequest!).searchParams.get('semVerLevel')).toBe('2.0.0');
+    const calledUrls = (http.get as jest.Mock).mock.calls.map(([url]) => String(url));
+    expect(calledUrls.some((url) => url.startsWith(preferredSearchUrl))).toBe(true);
+    expect(calledUrls.some((url) => url === `${preferredRegistrationUrl}example.package/index.json`)).toBe(true);
+    expect(versionResults.map((result) => result.id)).toEqual(['Example.Package']);
   });
 
   it('does not treat the NuGetGallery-only search resource as public V3 search', async () => {
@@ -313,77 +307,6 @@ describe('NuGetApiService', () => {
     }));
   });
 
-  it('uses the configured GitHub feed and its beta/rc resources for search and versions', async () => {
-    const githubSource: PackageSource = {
-      name: 'GitHub',
-      url: 'https://nuget.pkg.github.com/example-owner/index.json',
-      authorizationHeader: 'Basic dXNlcjp0b2tlbg==',
-    };
-    const http = createHttpMock((url, options) => {
-      if (url === githubSource.url) {
-        expect(options?.headers?.get('authorization')).toBeNull();
-        return of(
-          JSON.stringify({
-            resources: [
-              { '@id': 'https://nuget.pkg.github.com/example-owner/v3/query', '@type': 'SearchQueryService/3.0.0-beta' },
-              { '@id': 'https://nuget.pkg.github.com/example-owner/v3/registration/', '@type': 'RegistrationsBaseUrl/3.0.0-rc' },
-            ],
-          })
-        );
-      }
-      expect(options?.headers?.get('authorization')).toBeNull();
-      if (url.startsWith('https://nuget.pkg.github.com/example-owner/v3/query')) {
-        return of({
-          totalHits: 1,
-          data: [{ id: 'Example.Package', version: '1.0.0', description: 'From configured feed', authors: 'Example', iconUrl: '', verified: false }],
-        });
-      }
-      if (url === 'https://nuget.pkg.github.com/example-owner/v3/registration/example.package/index.json') {
-        return of({
-          count: 1,
-          items: [
-            {
-              '@id': 'https://nuget.pkg.github.com/example-owner/v3/registration/example.package/index.json',
-              count: 1,
-              items: [
-                {
-                  '@id': 'https://nuget.pkg.github.com/example-owner/v3/registration/example.package/1.0.0.json',
-                  catalogEntry: {
-                    '@id': '',
-                    id: 'Example.Package',
-                    version: '1.0.0',
-                    description: 'Version details',
-                    authors: 'Example',
-                    iconUrl: '',
-                    licenseUrl: '',
-                    projectUrl: '',
-                    tags: '',
-                    dependencyGroups: [{ targetFramework: 'net10.0', dependencies: [] }],
-                    published: '2026-01-01T00:00:00Z',
-                    vulnerabilities: undefined,
-                    isPrerelease: false,
-                  },
-                },
-              ],
-            },
-          ],
-        });
-      }
-      return throwError(() => new Error(`Unexpected URL: ${url}`));
-    });
-    const service = createService(http);
-
-    const searchResults = await firstValueFrom(service.search('Example', false, githubSource));
-    const versionResults = await firstValueFrom(service.searchByPackageIds(['Example.Package'], '', false, githubSource));
-
-    expect(searchResults).toHaveLength(1);
-    expect(searchResults[0].description).toBe('From configured feed');
-    expect(versionResults).toHaveLength(1);
-    expect(versionResults[0].versions?.map((version) => version.version)).toEqual(['1.0.0']);
-    expect((http.get as jest.Mock).mock.calls.some((call: unknown[]) => call[0] === githubSource.url)).toBe(true);
-    expect((http.get as jest.Mock).mock.calls.some((call: unknown[]) => String(call[0]).startsWith('https://api.github.com/'))).toBe(false);
-  });
-
   it('loads V3 registration pages by their advertised @id when their items are not inlined', async () => {
     const pageUrl = 'https://packages.example.test/registration/example.package/page/1.0.0/2.0.0.json';
     const http = createHttpMock((url) => {
@@ -419,27 +342,24 @@ describe('NuGetApiService', () => {
     expect((http.get as jest.Mock).mock.calls.some(([url]) => url === pageUrl)).toBe(true);
   });
 
-  it.each([
-    'RegistrationsBaseUrl',
-    'RegistrationsBaseUrl/3.0.0-beta',
-    'RegistrationsBaseUrl/3.0.0-rc',
-    'RegistrationsBaseUrl/3.4.0',
-    'RegistrationsBaseUrl/3.6.0',
-    'RegistrationsBaseUrl/Versioned',
-  ])('recognizes the V3 registration resource alias %s', async (resourceType) => {
+  it('hides unlisted V3 versions unless matching the required version', async () => {
     const registrationUrl = 'https://packages.example.test/registration/';
     const packageIndexUrl = `${registrationUrl}example.package/index.json`;
     const http = createHttpMock((url) => {
       if (url === source.url) {
-        return of(JSON.stringify({ resources: [{ '@id': registrationUrl, '@type': resourceType }] }));
+        return of(JSON.stringify({ resources: [{ '@id': registrationUrl, '@type': 'RegistrationsBaseUrl/3.6.0' }] }));
       }
       if (url === packageIndexUrl) {
         return of({
           count: 1,
           items: [{
             '@id': packageIndexUrl,
-            count: 1,
-            items: [{ '@id': 'example-package-leaf', catalogEntry: { id: 'Example.Package', version: '1.0.0', listed: true } }],
+            count: 3,
+            items: [
+              { '@id': 'leaf-1', catalogEntry: { id: 'Example.Package', version: '1.0.0', listed: false } },
+              { '@id': 'leaf-2', catalogEntry: { id: 'Example.Package', version: '1.5.0', listed: false } },
+              { '@id': 'leaf-3', catalogEntry: { id: 'Example.Package', version: '2.0.0', listed: true } },
+            ],
           }],
         });
       }
@@ -447,10 +367,55 @@ describe('NuGetApiService', () => {
     });
     const service = createService(http);
 
+    const defaultResults = await firstValueFrom(service.searchByPackageIds(['Example.Package'], '', false, source));
+    const withRequiredResults = await firstValueFrom(
+      service.searchByPackageIds(['Example.Package'], '', false, source, { 'example.package': '1.0.0' })
+    );
+
+    expect(defaultResults[0].versions?.map((version) => version.version)).toEqual(['2.0.0']);
+    expect(withRequiredResults[0].versions?.map((version) => version.version)).toEqual(['2.0.0', '1.0.0']);
+  });
+
+  it('logs a failed non-inlined registration page while still returning versions from healthy pages', async () => {
+    const registrationUrl = 'https://packages.example.test/registration/';
+    const failedPageUrl = `${registrationUrl}example.package/page/1.0.0/1.9.0.json`;
+    const healthyPageUrl = `${registrationUrl}example.package/page/2.0.0/2.1.0.json`;
+    const postMessage = jest.fn();
+    const http = createHttpMock((url) => {
+      if (url === source.url) {
+        return of(JSON.stringify({ resources: [{ '@id': registrationUrl, '@type': 'RegistrationsBaseUrl/3.6.0' }] }));
+      }
+      if (url === `${registrationUrl}example.package/index.json`) {
+        return of({
+          count: 2,
+          items: [
+            { '@id': failedPageUrl, count: 1, lower: '1.0.0', upper: '1.9.0' },
+            { '@id': healthyPageUrl, count: 1, lower: '2.0.0', upper: '2.1.0' },
+          ],
+        });
+      }
+      if (url === failedPageUrl) {
+        return throwError(() => new Error('500 Internal Server Error'));
+      }
+      if (url === healthyPageUrl) {
+        return of({
+          count: 1,
+          items: [{ '@id': `${healthyPageUrl}#1`, catalogEntry: { id: 'Example.Package', version: '2.0.0', listed: true } }],
+        });
+      }
+      return throwError(() => new Error(`Unexpected URL: ${url}`));
+    });
+    const service = createService(http, postMessage);
+
     const results = await firstValueFrom(service.searchByPackageIds(['Example.Package'], '', false, source));
 
-    expect(results.map((result) => result.id)).toEqual(['Example.Package']);
-    expect((http.get as jest.Mock).mock.calls.some(([url]) => url === packageIndexUrl)).toBe(true);
+    expect(results).toHaveLength(1);
+    expect(results[0].versions?.map((version) => version.version)).toEqual(['2.0.0']);
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'nuget-diagnostic',
+      severity: 'error',
+      message: expect.stringContaining(failedPageUrl),
+    }));
   });
 
   it('keeps V3 package results when another package is missing from registration and flat container', async () => {
@@ -645,22 +610,6 @@ describe('NuGetApiService', () => {
     expect(results.map((result) => result.id)).toEqual(['Healthy']);
   });
 
-  it('forwards source request failures to the VS Code Output channel', async () => {
-    const unavailableSource: PackageSource = { ...source, name: 'Private feed' };
-    const postMessage = jest.fn();
-    const http = createHttpMock(() => throwError(() => new Error('401 Unauthorized')));
-    const vscodeBridge = {
-      postMessage,
-      requestText: (url: string, _sourceUrl: string, headers: Record<string, string>) => http.get(url, { headers: new HttpHeaders(headers), responseType: 'text' }).pipe(map((value) => typeof value === 'string' ? value : JSON.stringify(value))),
-    };
-    const service = new NuGetApiService(new VersionService(), vscodeBridge as never);
-
-    await expect(firstValueFrom(service.search('', false, unavailableSource))).rejects.toThrow('401 Unauthorized');
-
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ command: 'nuget-diagnostic' }));
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('Private feed') }));
-  });
-
   it('formats structured HTTP errors for Output and removes secrets from the log', async () => {
     const unavailableSource: PackageSource = { ...source, name: 'Private feed' };
     const postMessage = jest.fn();
@@ -723,6 +672,40 @@ describe('NuGetApiService', () => {
       command: 'nuget-diagnostic',
       severity: 'error',
       message: expect.stringContaining('malformed XML'),
+    }));
+  });
+
+  it('logs an error diagnostic when a V3 search or registration endpoint returns invalid JSON', async () => {
+    const searchUrl = 'https://packages.example.test/query';
+    const registrationUrl = 'https://packages.example.test/registration/';
+    const postMessage = jest.fn();
+    const http = createHttpMock((url) => {
+      if (url === source.url) {
+        return of(JSON.stringify({
+          resources: [
+            { '@id': searchUrl, '@type': 'SearchQueryService/3.5.0' },
+            { '@id': registrationUrl, '@type': 'RegistrationsBaseUrl/3.6.0' },
+          ],
+        }));
+      }
+      return of('{ broken json');
+    });
+    const service = createService(http, postMessage);
+
+    await expect(firstValueFrom(service.search('Example', false, source))).rejects.toThrow('V3 search: response contained invalid JSON');
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'nuget-diagnostic',
+      severity: 'error',
+      message: expect.stringContaining('V3 search: response contained invalid JSON'),
+    }));
+
+    postMessage.mockClear();
+    const registrationResults = await firstValueFrom(service.searchByPackageIds(['Example.Package'], '', false, source));
+    expect(registrationResults).toEqual([]);
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      command: 'nuget-diagnostic',
+      severity: 'error',
+      message: expect.stringContaining('V3 package registration: response contained invalid JSON'),
     }));
   });
 

@@ -79,6 +79,58 @@ describe('PackageDetailsVersionSelectComponent', () => {
     fixture.detectChanges();
     expect(component.isOpen).toBe(false);
   });
+
+  it('resets open state and activeIndex via ngOnChanges when versions changes while open', () => {
+    const trigger = fixture.nativeElement.querySelector('#package-version') as HTMLButtonElement;
+    trigger.click();
+    fixture.detectChanges();
+    expect(component.isOpen).toBe(true);
+
+    const updatedVersions = [createVersion('4.0.0'), versions[0]];
+    fixture.componentRef.setInput('versions', updatedVersions);
+    fixture.detectChanges();
+
+    expect(component.isOpen).toBe(false);
+    expect(component.activeIndex).toBe(1);
+    expect(fixture.nativeElement.querySelector('.version-dropdown-menu')).toBeNull();
+  });
+
+  it('handles ArrowUp, Home, End, Space, Tab, and clamps index bounds', () => {
+    const emitSpy = jest.spyOn(component.valueChange, 'emit');
+    const trigger = fixture.nativeElement.querySelector('#package-version') as HTMLButtonElement;
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+    fixture.detectChanges();
+    expect(component.isOpen).toBe(true);
+    expect(component.activeIndex).toBe(versions.length - 1);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    expect(component.activeIndex).toBe(versions.length - 1);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    expect(component.activeIndex).toBe(1);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }));
+    expect(component.activeIndex).toBe(0);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' }));
+    expect(component.activeIndex).toBe(0);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
+    fixture.detectChanges();
+    expect(emitSpy).toHaveBeenCalledWith(versions[1]);
+    expect(component.isOpen).toBe(false);
+
+    trigger.click();
+    fixture.detectChanges();
+    expect(component.isOpen).toBe(true);
+
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+    fixture.detectChanges();
+    expect(component.isOpen).toBe(false);
+    expect(emitSpy).toHaveBeenCalledTimes(1);
+  });
 });
 
 function createVersion(version: string, vulnerable = false): CatalogEntry {

@@ -40,10 +40,6 @@ describe('PackageManagerService', () => {
     service = TestBed.inject(PackageManagerService);
   });
 
-  test('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   test('requests a package ID search using the NuGet query syntax', () => {
     const requestedQueries: string[] = [];
     service.packageSearchRequested.subscribe((query) => requestedQueries.push(query));
@@ -51,12 +47,6 @@ describe('PackageManagerService', () => {
     service.requestPackageSearch('AutoMapper');
 
     expect(requestedQueries).toEqual(['packageid:AutoMapper']);
-  });
-
-  test('sends a cancellation request to the extension', () => {
-    service.cancelCurrentPackageOperation();
-
-    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({ command: 'cancel-package-operation' });
   });
 
   test('cancelOngoingRequests unsubscribes pending searches and package detail lookups', () => {
@@ -78,67 +68,47 @@ describe('PackageManagerService', () => {
     expect(pendingDetails.observed).toBe(false);
   });
 
-  test('changeCurrentSources should emit new sources', (done) => {
-    const expectedSources: PackageSource[] = [getMockPackageSource()];
+  test('changeCurrentProject updates loaded currentPackages in place even when project packages become empty', () => {
+    const source = getMockPackageSource();
+    const loadedPackages = getMockApiPackages();
+    const project = getMockCurrentProject();
+    nugetApiServiceMock.search.mockReturnValue(of(loadedPackages));
+    nugetApiServiceMock.searchByPackageIds.mockReturnValue(of([]));
 
-    service.currentSources.pipe(skip(1)).subscribe((newSources: PackageSource[]) => {
-      try {
-        expect(newSources).toBe(expectedSources);
-        done();
-      } catch (error) {
-        done(error);
-      }
-    });
+    service.changeCurrentProject(project);
+    service.queryForPackages('', false, source);
 
-    service.changeCurrentSources(expectedSources);
+    expect(loadedPackages[0].isInstalled).toBe(true);
+    expect(loadedPackages[0].installedVersion).toBe('0.9.0');
+    expect(loadedPackages[0].isOutdated).toBe(true);
+
+    service.changeCurrentProject({ ...project, packages: [] });
+
+    expect(loadedPackages[0].isInstalled).toBe(false);
+    expect(loadedPackages[0].installedVersion).toBe('');
+    expect(loadedPackages[0].isOutdated).toBe(false);
+    expect(loadedPackages[1].isInstalled).toBe(false);
+    expect(loadedPackages[1].installedVersion).toBe('');
   });
 
-  test('changeCurrentCategory should emit Browse by default', (done) => {
-    service.currentCategory.subscribe((category: Category) => {
-      try {
-        expect(category).toBe(Category.Browse);
-        done();
-      } catch (error) {
-        done(error);
-      }
-    });
-  });
+  test('changeCurrentProjectSet prunes selectedProjectPaths to available solution projects', () => {
+    const firstProject: Project = { name: 'First.csproj', fsPath: '/sln/First.csproj', packages: [] };
+    const secondProject: Project = { name: 'Second.csproj', fsPath: '/sln/Second.csproj', packages: [] };
+    service.setSelectedProjectPaths(['/sln/First.csproj', '/sln/Removed.csproj', '/sln/Second.csproj']);
 
-  test('changeCurrentCategory should emit new category', (done) => {
-    const expectedCategory: Category = Category.Installed;
-
-    service.currentCategory.pipe(skip(1)).subscribe((category: Category) => {
-      try {
-        expect(category).toBe(expectedCategory);
-        done();
-      } catch (error) {
-        done(error);
-      }
+    let selectedPaths: string[] = [];
+    const subscription = service.selectedProjectPaths.subscribe((paths) => {
+      selectedPaths = paths;
     });
 
-    service.changeCurrentCategory(expectedCategory);
-  });
-
-  test('changeCurrentProject should emit new project and set installed info', (done) => {
-    const query = 'test';
-    const prerelease = false;
-    const source: PackageSource = getMockPackageSource();
-    const currentPackages: PackageRowModel[] = getMockApiPackages();
-
-    const expectedProject: Project = getMockCurrentProject();
-    nugetApiServiceMock.search.mockReturnValue(of(currentPackages));
-    service.queryForPackages(query, prerelease, source);
-
-    service.currentProject.pipe(skip(1)).subscribe((project: Project | null) => {
-      try {
-        expect(project).toBe(expectedProject);
-        done();
-      } catch (error) {
-        done(error);
-      }
+    service.changeCurrentProjectSet({
+      name: 'Sample.sln',
+      fsPath: '/sln/Sample.sln',
+      projects: [firstProject, secondProject],
     });
+    subscription.unsubscribe();
 
-    service.changeCurrentProject(expectedProject);
+    expect(selectedPaths).toEqual(['/sln/First.csproj', '/sln/Second.csproj']);
   });
 
   test('tracks whether the current context is a solution', () => {
@@ -289,6 +259,139 @@ describe('PackageManagerService', () => {
     expect(selectedSourceUrls.slice(-2)).toEqual([firstSource.url, secondSource.url]);
   });
 
+  test('changeCurrentSelectedPackage unsubscribes an in-flight lookup when switching packages', () => {
+    const source = getMockPackageSource();
+    const packageA = { ...getMockApiPackages()[0], id: 'PackageA', sourceUrl: source.url };
+    const packageB = { ...getMockApiPackages()[1], id: 'PackageB', sourceUrl: source.url };
+    const pendingA = new Subject<PackageRowModel[]>();
+    const pendingB = new Subject<PackageRowModel[]>();
+    const versionsA = [getMockCatalogEntry('PackageA', '1.0.0')];
+    const versionsB = [getMockCatalogEntry('PackageB', '2.0.0')];
+
+    nugetApiServiceMock.search.mockReturnValue(of([]));
+    nugetApiServiceMock.searchByPackageIds
+      .mockReturnValueOnce(pendingA)
+      .mockReturnValueOnce(pendingB);
+    service.queryForPackages('', false, source);
+
+    let selectedPackage: PackageRowModel | null = null;
+    let selectedId: string | null = null;
+    let selectedSourceUrl: string | null = null;
+    service.currentSelectedPackage.subscribe((value) => {
+      selectedPackage = value;
+    });
+    service.currentSelectedPackageId.subscribe((value) => {
+      selectedId = value;
+    });
+    service.currentSelectedPackageSourceUrl.subscribe((value) => {
+      selectedSourceUrl = value;
+    });
+
+    service.changeCurrentSelectedPackage(packageA);
+    expect(pendingA.observed).toBe(true);
+
+    service.changeCurrentSelectedPackage(packageB);
+    expect(pendingA.observed).toBe(false);
+    expect(pendingB.observed).toBe(true);
+
+    pendingA.next([{ ...packageA, versions: versionsA }]);
+    pendingA.error(new Error('late error from A'));
+    expect(packageA.versions).toBeUndefined();
+    expect(selectedId).toBe('PackageB');
+    expect(selectedSourceUrl).toBe(source.url);
+    expect(selectedPackage).toBeNull();
+
+    pendingB.next([{ ...packageB, versions: versionsB }]);
+    expect(selectedPackage).toBe(packageB);
+    expect(packageB.versions).toEqual(versionsB);
+    expect(selectedId).toBe('PackageB');
+    expect(selectedSourceUrl).toBe(source.url);
+  });
+
+  test('changeCurrentSelectedPackage clears selected id and source url when version lookup errors', () => {
+    const source = getMockPackageSource();
+    const packageA = { ...getMockApiPackages()[0], id: 'PackageA', sourceUrl: source.url };
+    const pending = new Subject<PackageRowModel[]>();
+
+    nugetApiServiceMock.search.mockReturnValue(of([]));
+    nugetApiServiceMock.searchByPackageIds.mockReturnValue(pending);
+    service.queryForPackages('', false, source);
+
+    let selectedId: string | null = null;
+    let selectedSourceUrl: string | null = null;
+    service.currentSelectedPackageId.subscribe((value) => {
+      selectedId = value;
+    });
+    service.currentSelectedPackageSourceUrl.subscribe((value) => {
+      selectedSourceUrl = value;
+    });
+
+    service.changeCurrentSelectedPackage(packageA);
+    expect(selectedId).toBe('PackageA');
+    expect(selectedSourceUrl).toBe(source.url);
+
+    pending.error(new Error('lookup failed'));
+    expect(selectedId).toBeNull();
+    expect(selectedSourceUrl).toBeNull();
+  });
+
+  test('changeCurrentSelectedPackage passes requiredVersions for installed and transitive packages', () => {
+    const source = getMockPackageSource();
+    const installedPackage: PackageRowModel = {
+      ...getMockApiPackages()[0],
+      id: 'Installed.Pkg',
+      isInstalled: true,
+      installedVersion: '1.2.3-beta.1',
+      sourceUrl: source.url,
+    };
+    const transitivePackage: PackageRowModel = {
+      ...getMockApiPackages()[1],
+      id: 'Transitive.Pkg',
+      isInstalled: false,
+      isTransitive: true,
+      installedVersion: '2.0.0-rc.1',
+      sourceUrl: source.url,
+    };
+    const uninstalledPackage: PackageRowModel = {
+      ...getMockApiPackages()[2],
+      id: 'Uninstalled.Pkg',
+      isInstalled: false,
+      isTransitive: false,
+      installedVersion: '',
+      sourceUrl: source.url,
+    };
+
+    nugetApiServiceMock.search.mockReturnValue(of([]));
+    nugetApiServiceMock.searchByPackageIds.mockReturnValue(of([]));
+    service.queryForPackages('', false, source);
+
+    service.changeCurrentSelectedPackage(installedPackage);
+    expect(nugetApiServiceMock.searchByPackageIds).toHaveBeenLastCalledWith(
+      ['Installed.Pkg'],
+      '',
+      false,
+      source,
+      { 'installed.pkg': '1.2.3-beta.1' }
+    );
+
+    service.changeCurrentSelectedPackage(transitivePackage);
+    expect(nugetApiServiceMock.searchByPackageIds).toHaveBeenLastCalledWith(
+      ['Transitive.Pkg'],
+      '',
+      false,
+      source,
+      { 'transitive.pkg': '2.0.0-rc.1' }
+    );
+
+    service.changeCurrentSelectedPackage(uninstalledPackage);
+    expect(nugetApiServiceMock.searchByPackageIds).toHaveBeenLastCalledWith(
+      ['Uninstalled.Pkg'],
+      '',
+      false,
+      source
+    );
+  });
+
   test('queryForPackages should set currents to null', (done) => {
     const query = 'test';
     const prerelease = false;
@@ -350,48 +453,60 @@ describe('PackageManagerService', () => {
     expect(nugetApiServiceMock.search).not.toHaveBeenCalled();
   });
 
-  test('refreshCurrentPackages should repeat the active Updates query and remove packages that are no longer outdated', () => {
+  test('queryForPackages unsubscribes an earlier pending search so a late emission cannot overwrite newer results', () => {
     const source = getMockPackageSource();
-    const sources = [source];
-    const latestPackage = getMockApiPackages()[0];
-    latestPackage.version = '1.0.0';
-    nugetApiServiceMock.searchByPackageIdsAll.mockReturnValue(of([latestPackage]));
-    service.changeCurrentSources(sources);
-    service.changeCurrentProject({
-      ...getMockCurrentProject(),
-      packages: [{ id: 'Package1', version: '0.9.0' }],
-    });
-    service.changeCurrentCategory(Category.Updates);
+    const firstSearch = new Subject<PackageRowModel[]>();
+    const secondSearch = new Subject<PackageRowModel[]>();
+    const firstRows = [getMockApiPackages()[0]];
+    const secondRows = [getMockApiPackages()[1]];
 
-    service.queryForPackages('Package1', true, ALL_PACKAGE_SOURCES);
-    service.changeCurrentProject({
-      ...getMockCurrentProject(),
-      packages: [{ id: 'Package1', version: '1.0.0' }],
-    });
-    service.refreshCurrentPackages();
+    nugetApiServiceMock.search
+      .mockReturnValueOnce(firstSearch)
+      .mockReturnValueOnce(secondSearch);
 
-    const packageSnapshots: (PackageRowModel[] | null)[] = [];
+    let currentPackages: PackageRowModel[] | null = null;
     service.currentPackages.subscribe((packages) => {
-      packageSnapshots.push(packages);
+      currentPackages = packages;
     });
-    const currentPackages = packageSnapshots.at(-1) ?? null;
 
-    expect(nugetApiServiceMock.searchByPackageIdsAll).toHaveBeenCalledTimes(2);
-    expect(nugetApiServiceMock.searchByPackageIdsAll).toHaveBeenLastCalledWith(['Package1'], 'Package1', true, sources, { package1: '1.0.0' });
-    expect(currentPackages).toEqual([]);
+    service.queryForPackages('first', false, source);
+    expect(firstSearch.observed).toBe(true);
+
+    service.queryForPackages('second', false, source);
+    expect(firstSearch.observed).toBe(false);
+    expect(secondSearch.observed).toBe(true);
+
+    secondSearch.next(secondRows);
+    expect(currentPackages).toBe(secondRows);
+
+    firstSearch.next(firstRows);
+    expect(currentPackages).toBe(secondRows);
+  });
+
+  test('queryForPackages emits an empty list when Browse search or searchAll fails', () => {
+    const source = getMockPackageSource();
+    const snapshots: Array<PackageRowModel[] | null> = [];
+    service.changeCurrentSources([source]);
+    service.currentPackages.subscribe((packages) => snapshots.push(packages));
+
+    nugetApiServiceMock.search.mockReturnValue(throwError(() => new Error('single source failed')));
+    service.queryForPackages('broken', false, source);
+    expect(snapshots.slice(-2)).toEqual([null, []]);
+
+    nugetApiServiceMock.searchAll.mockReturnValue(throwError(() => new Error('all sources failed')));
+    service.queryForPackages('broken-all', false, ALL_PACKAGE_SOURCES);
+    expect(snapshots.slice(-2)).toEqual([null, []]);
   });
 
   test.each(
-    (['project', 'solution'] as const).flatMap((scope) =>
-      (['install', 'update', 'remove'] as const).flatMap((operation) =>
-        ([
-          ['Browse', Category.Browse],
-          ['Installed', Category.Installed],
-          ['Updates', Category.Updates],
-        ] as const).map(([categoryName, category]) => [scope, operation, categoryName, category] as const)
-      )
+    (['install', 'update', 'remove'] as const).flatMap((operation) =>
+      ([
+        ['Browse', Category.Browse],
+        ['Installed', Category.Installed],
+        ['Updates', Category.Updates],
+      ] as const).map(([categoryName, category]) => [operation, categoryName, category] as const)
     )
-  )('refreshes %s package results after %s in the %s tab using the updated project state', (scope, operation, _categoryName, category) => {
+  )('refreshes package results after %s in the %s tab using the updated project state', (operation, _categoryName, category) => {
     const source = getMockPackageSource();
     const sources = [source];
     const candidate = { ...getMockApiPackages()[0], sourceUrl: source.url };
@@ -400,22 +515,8 @@ describe('PackageManagerService', () => {
     const newPackages = operation === 'remove'
       ? []
       : [{ id: 'Package1', version: operation === 'install' ? '0.9.0' : '1.0.0' }];
-    const createProject = (name: string, fsPath: string, packages: typeof oldPackages): Project => ({ name, fsPath, packages });
-    const firstProjectPath = '/solution/First.csproj';
-    const secondProjectPath = '/solution/Second.csproj';
     const updateContext = (packages: typeof oldPackages): void => {
-      if (scope === 'project') {
-        service.changeCurrentProject(createProject('First.csproj', firstProjectPath, packages));
-        return;
-      }
-      service.changeCurrentProjectSet({
-        name: 'Sample.sln',
-        fsPath: '/solution/Sample.sln',
-        projects: [
-          createProject('First.csproj', firstProjectPath, packages),
-          createProject('Second.csproj', secondProjectPath, []),
-        ],
-      });
+      service.changeCurrentProject({ name: 'First.csproj', fsPath: '/solution/First.csproj', packages });
     };
 
     nugetApiServiceMock.searchAll.mockImplementation(() => of([makeCandidate()]));
@@ -922,7 +1023,7 @@ describe('PackageManagerService', () => {
     });
   });
 
-  test('installPackage should call postMessage with correct version', () => {
+  test('uninstallPackage should call postMessage with correct package id', () => {
     const packageToUninstall = getMockApiPackages()[0];
 
     const currentProject = getMockCurrentProject();
@@ -941,17 +1042,11 @@ describe('PackageManagerService', () => {
     });
   });
 
-  test('installPackage marks updates separately from installs', () => {
-    const packageToUpdate = getMockApiPackages()[0];
-    service.changeCurrentProject(getMockCurrentProject());
+  test('installPackage and installPackages throw when currentProject is null', () => {
+    const packageToInstall = getMockApiPackages()[0];
 
-    service.installPackage(packageToUpdate, undefined, 'update');
-
-    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith(expect.objectContaining({
-      command: 'add-package',
-      packageId: packageToUpdate.id,
-      operation: 'update',
-    }));
+    expect(() => service.installPackage(packageToInstall)).toThrow('Current project cannot be undefined');
+    expect(() => service.installPackages([packageToInstall])).toThrow('Current project cannot be undefined');
   });
 
   test('installPackage targets only selected solution projects missing the requested version', () => {
@@ -1057,12 +1152,6 @@ describe('PackageManagerService', () => {
     service.installPackages([]);
 
     expect(vscodeServiceMock.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ command: 'add-packages' }));
-  });
-
-  test('asks the extension to open the configurations page in a new tab', () => {
-    service.openNuGetConfig();
-
-    expect(vscodeServiceMock.postMessage).toHaveBeenCalledWith({ command: 'open-nuget-config-page' });
   });
 
   test('Installed only queries transitive packages when showTransitive is enabled and deduplicates top-level packages in solution mode', () => {

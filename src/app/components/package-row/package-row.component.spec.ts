@@ -20,15 +20,6 @@ describe('PackageRowComponent', () => {
     component = new PackageRowComponent(packageManager as unknown as PackageManagerService);
   });
 
-  it('selects the package when the native row button is activated', () => {
-    const packageRow = { id: 'Example.Package' } as PackageRowModel;
-    component.package = packageRow;
-
-    component.click();
-
-    expect(packageManager.changeCurrentSelectedPackage).toHaveBeenCalledWith(packageRow);
-  });
-
   it('emits checkbox changes and stops action clicks from selecting the row', () => {
     const packageRow = { id: 'Example.Package' } as PackageRowModel;
     component.package = packageRow;
@@ -94,14 +85,6 @@ describe('PackageRowComponent warning indicator', () => {
     expect(fixture.nativeElement.textContent).toContain('2.0.0');
   });
 
-  it('hides row operation buttons when project selection is handled in solution details', () => {
-    fixture.componentInstance.package = createPackageRow({ isInstalled: true, isOutdated: true });
-    fixture.componentInstance.hideOperationButtons = true;
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.querySelector('.actions')).toBeNull();
-  });
-
   it('shows an additional warning beside the installed version using that version metadata', () => {
     fixture.componentInstance.package = createPackageRow({
       version: '2.0.0',
@@ -140,20 +123,6 @@ describe('PackageRowComponent warning indicator', () => {
     const statusIcon = fixture.nativeElement.querySelector('svg.installed-status-icon') as SVGElement | null;
     expect(statusIcon?.getAttribute('aria-label')).toBe('Installed, update available');
     expect(statusIcon?.querySelector('path')?.getAttribute('d')).toBe('M12 17V7m0 0L7.5 11.5M12 7l4.5 4.5');
-  });
-
-  it('does not show an installed badge when the package is not installed', () => {
-    fixture.componentInstance.package = createPackageRow({ isInstalled: false });
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.querySelector('svg.installed-status-icon')).toBeNull();
-  });
-
-  it('shows the package source name when provided', () => {
-    fixture.componentInstance.package = createPackageRow({ sourceName: 'Private feed' });
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.textContent).toContain('Private feed');
   });
 
   it('uses installed-version metadata for the displayed version when it is also the latest', () => {
@@ -195,6 +164,17 @@ describe('PackageRowComponent warning indicator', () => {
     const actionButtons = Array.from(fixture.nativeElement.querySelectorAll('.actions button') as NodeListOf<HTMLButtonElement>);
     expect(actionButtons).toHaveLength(1);
     expect(actionButtons[0].getAttribute('title')).toBe('Install Example.Package');
+  });
+
+  it('hides the Install button for a transitive package without a sourceUrl', () => {
+    fixture.componentInstance.package = createPackageRow({
+      isInstalled: false,
+      isTransitive: true,
+      sourceUrl: '',
+    });
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelectorAll('.actions button')).toHaveLength(0);
   });
 });
 

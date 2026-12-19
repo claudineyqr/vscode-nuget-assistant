@@ -267,4 +267,126 @@ describe('PackageOperationRunner', () => {
       expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('disk full'));
     });
   });
+
+  it.each([
+    {
+      scenario: 'no package IDs are diagnosed',
+      writeLog: (logPath: string) => fs.writeFileSync(logPath, 'Demo.csproj : error NU1301: Service index unavailable.'),
+      expectReadLogError: false,
+    },
+    {
+      scenario: 'all packages in the batch are diagnosed',
+      writeLog: (logPath: string) =>
+        fs.writeFileSync(
+          logPath,
+          'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.\nDemo.csproj : error NU1101: Unable to find package Fabrikam.Utility.'
+        ),
+      expectReadLogError: false,
+    },
+    {
+      scenario: 'the diagnostics log is unreadable',
+      writeLog: () => undefined,
+      expectReadLogError: true,
+    },
+  ])('performs a full batch rollback without selective retry when $scenario', async ({ writeLog, expectReadLogError }) => {
+    await withShowErrorSpy(async (showErrorMessage) => {
+      const { runner, rollback, editorApplyMany, taskManager, logger } = makeRunner(ExecutionMode.ProjectFile);
+      runner.addPackages({
+        command: 'add-packages',
+        packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
+      }, configuredSources);
+
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      const runTask = jest.fn(async (task: vscode.Task) => {
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        writeLog(logArg.value.slice('-flp:logfile='.length).split(';')[0]);
+        return 1;
+      });
+
+      await job(runTask);
+
+      expect(runTask).toHaveBeenCalledTimes(1);
+      expect(editorApplyMany).toHaveBeenCalledTimes(1);
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('all project file changes were rolled back'));
+      if (expectReadLogError) {
+        expect(logger.logError).toHaveBeenCalledWith(expect.stringContaining('Could not read the restore diagnostics'));
+      }
+    });
+  });
+
+  it('rolls back a cancelled batch update silently without showing an error toast', async () => {
+    await withShowErrorSpy(async (showErrorMessage) => {
+      const { runner, rollback, editorApplyMany, taskManager } = makeRunner(ExecutionMode.ProjectFile);
+      runner.addPackages({
+        command: 'add-packages',
+        packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
+      }, configuredSources);
+
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      const runTask = jest.fn(async () => undefined);
+      await job(runTask);
+
+      expect(runTask).toHaveBeenCalledTimes(1);
+      expect(editorApplyMany).toHaveBeenCalledTimes(1);
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(showErrorMessage).not.toHaveBeenCalled();
+    });
+  });
+
+  it('aborts selective retry when rolling back the failed batch throws', async () => {
+    await withShowErrorSpy(async (showErrorMessage) => {
+      const { runner, rollback, editorApplyMany, taskManager, logger } = makeRunner(ExecutionMode.ProjectFile);
+      rollback.mockImplementationOnce(() => { throw new Error('file locked'); });
+
+      runner.addPackages({
+        command: 'add-packages',
+        packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
+      }, configuredSources);
+
+      const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+      const runTask = jest.fn(async (task: vscode.Task) => {
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        fs.writeFileSync(
+          logArg.value.slice('-flp:logfile='.length).split(';')[0],
+          'Demo.csproj : error NU1101: Unable to find package Contoso.Widget.'
+        );
+        return 1;
+      });
+
+      await job(runTask);
+
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(editorApplyMany).toHaveBeenCalledTimes(1);
+      expect(runTask).toHaveBeenCalledTimes(1);
+      expect(logger.logError).toHaveBeenCalledWith(expect.stringContaining('file locked'));
+      expect(showErrorMessage).toHaveBeenCalledWith(expect.stringContaining('file locked'));
+    });
+  });
+
+  it('rolls back the batch and cleans up the temporary log directory when starting restore throws', async () => {
+    const { runner, rollback, taskManager } = makeRunner(ExecutionMode.ProjectFile);
+    runner.addPackages({
+      command: 'add-packages',
+      packages: ['Contoso.Widget', 'Fabrikam.Utility'].map((packageId) => ({ ...addMessage, packageId, operation: 'update' })),
+    }, configuredSources);
+
+    const [, job] = taskManager.enqueue.mock.calls[0] as [unknown, QueuedOperation];
+    let createdLogDir = '';
+    await expect(
+      job(async (task) => {
+        const args = (task as unknown as { args: Array<string | { value: string }> }).args;
+        const logArg = args.find((arg) => typeof arg !== 'string' && arg.value.startsWith('-flp:')) as { value: string };
+        createdLogDir = path.dirname(logArg.value.slice('-flp:logfile='.length).split(';')[0]);
+        expect(fs.existsSync(createdLogDir)).toBe(true);
+        throw new Error('batch restore launch failed');
+      })
+    ).rejects.toThrow('batch restore launch failed');
+
+    expect(rollback).toHaveBeenCalledTimes(1);
+    expect(createdLogDir).not.toBe('');
+    expect(fs.existsSync(createdLogDir)).toBe(false);
+  });
 });

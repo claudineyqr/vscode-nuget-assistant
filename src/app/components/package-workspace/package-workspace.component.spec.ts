@@ -1,17 +1,16 @@
+import { AsyncPipe } from '@angular/common';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject } from 'rxjs';
 
+import { PackageOperationStatus } from '../../../shared/models/extension-message';
 import { PackageManagerService } from '../../services/package-manager.service';
 import { PackageWorkspaceComponent } from './package-workspace.component';
 
 describe('PackageWorkspaceComponent', () => {
   let fixture: ComponentFixture<PackageWorkspaceComponent>;
   let component: PackageWorkspaceComponent;
-  const currentPackageOperation = new BehaviorSubject<{
-    action: 'install' | 'update' | 'remove';
-    packageId: string;
-  } | null>(null);
+  const currentPackageOperation = new BehaviorSubject<PackageOperationStatus | null>(null);
   const packageManagerMock = {
     currentPackageOperation,
     cancelCurrentPackageOperation: jest.fn(),
@@ -24,11 +23,11 @@ describe('PackageWorkspaceComponent', () => {
     await TestBed.configureTestingModule({
       imports: [PackageWorkspaceComponent],
       providers: [{ provide: PackageManagerService, useValue: packageManagerMock }],
-      schemas: [NO_ERRORS_SCHEMA],
     })
       .overrideComponent(PackageWorkspaceComponent, {
         set: {
-          template: '@if (packageManager.currentPackageOperation | async; as operation) {<output class="package-operation flex items-center border-l-4" role="status" aria-live="polite" aria-atomic="true">{{ getOperationLabel(operation.action) }} {{ operation.packageId }}... <button type="button" aria-label="Cancel operation" (click)="cancelPackageOperation()">Cancel</button></output>}',
+          imports: [AsyncPipe],
+          schemas: [NO_ERRORS_SCHEMA],
         },
       })
       .compileComponents();
@@ -36,12 +35,6 @@ describe('PackageWorkspaceComponent', () => {
     fixture = TestBed.createComponent(PackageWorkspaceComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-  });
-
-  test('forwards cancellation requests to the package manager', () => {
-    component.cancelPackageOperation();
-
-    expect(packageManagerMock.cancelCurrentPackageOperation).toHaveBeenCalledTimes(1);
   });
 
   test.each([
@@ -52,23 +45,33 @@ describe('PackageWorkspaceComponent', () => {
     expect(component.getOperationLabel(action)).toBe(label);
   });
 
-  test.each([
-    ['install', 'Installing'],
-    ['remove', 'Uninstalling'],
-    ['update', 'Updating'],
-  ] as const)('shows the %s operation with an accessible highlight and clears it after completion', (action, label) => {
-    currentPackageOperation.next({ action, packageId: 'Newtonsoft.Json' });
+  test('renders the single-package operation banner, forwards cancel clicks, and clears on completion', () => {
+    currentPackageOperation.next({ action: 'install', packageId: 'Newtonsoft.Json' });
     fixture.detectChanges();
 
-    const operationIndicator = fixture.nativeElement.querySelector('output.package-operation[role="status"][aria-live="polite"][aria-atomic="true"]');
-    expect(operationIndicator).not.toBeNull();
-    expect(operationIndicator.textContent).toContain(`${label} Newtonsoft.Json...`);
-    expect(operationIndicator.classList).toContain('border-l-4');
+    const banner = fixture.nativeElement.querySelector('output.package-operation[aria-live="polite"][aria-atomic="true"]') as HTMLElement | null;
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent?.replace(/\s+/g, ' ').trim()).toContain('Installing Newtonsoft.Json...');
 
-    const cancelButton = operationIndicator.querySelector('button[aria-label="Cancel operation"]') as HTMLButtonElement;
+    const cancelButton = banner?.querySelector('button[aria-label="Cancel operation"]') as HTMLButtonElement | null;
     expect(cancelButton).not.toBeNull();
-    cancelButton.click();
+    cancelButton?.click();
     expect(packageManagerMock.cancelCurrentPackageOperation).toHaveBeenCalledTimes(1);
+
+    currentPackageOperation.next(null);
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.querySelector('output.package-operation')).toBeNull();
+  });
+
+  test('renders the multi-package batch banner when packageCount is greater than 1 and clears on completion', () => {
+    currentPackageOperation.next({ action: 'update', packageId: 'Newtonsoft.Json', packageCount: 3 });
+    fixture.detectChanges();
+
+    const banner = fixture.nativeElement.querySelector('output.package-operation') as HTMLElement | null;
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent?.replace(/\s+/g, ' ').trim()).toContain('Updating 3 packages...');
+    expect(banner?.textContent).not.toContain('Newtonsoft.Json');
 
     currentPackageOperation.next(null);
     fixture.detectChanges();

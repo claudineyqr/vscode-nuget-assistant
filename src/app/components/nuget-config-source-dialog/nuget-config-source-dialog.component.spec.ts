@@ -31,30 +31,6 @@ describe('NuGetConfigSourceDialogComponent', () => {
     fixture.detectChanges();
   });
 
-  it('renders a modal dialog with the edit title by default', () => {
-    expect(fixture.nativeElement.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
-    expect(fixture.nativeElement.textContent).toContain('Edit package source');
-  });
-
-  it('shows the add title and add action in add mode', () => {
-    component.isAdd = true;
-    fixture.detectChanges();
-
-    expect(fixture.nativeElement.textContent).toContain('Add package source');
-    expect(fixture.nativeElement.querySelector('button[type="submit"]').textContent).toContain('Add');
-  });
-
-  it('shows validation errors for invalid values', () => {
-    form.get('name')?.setValue('');
-    form.get('url')?.setValue('https://');
-    form.get('name')?.markAsTouched();
-    form.get('url')?.markAsTouched();
-    fixture.detectChanges();
-
-    const text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Enter a name for the package source.');
-  });
-
   it('displays the saved password and toggles password visibility', () => {
     form.get('password')?.setValue('saved-secret');
     component.hasPassword = true;

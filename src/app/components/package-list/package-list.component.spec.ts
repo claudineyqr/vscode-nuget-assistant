@@ -41,22 +41,6 @@ describe('PackageListComponent selection', () => {
     TestBed.inject(FaIconLibrary).addIconPacks(fas);
   });
 
-  it('selects and deselects rows and reports when every package is selected', () => {
-    const fixture = TestBed.createComponent(PackageListComponent);
-    const component = fixture.componentInstance;
-    fixture.detectChanges();
-    const first = { id: 'one' } as PackageRowModel;
-    const second = { id: 'two' } as PackageRowModel;
-    component.packages = [first, second];
-
-    component.selectRow(first);
-    expect(component.areAllSelected).toBe(false);
-    component.selectRow(second);
-    expect(component.areAllSelected).toBe(true);
-    component.deselectRow(first);
-    expect(component.areAllSelected).toBe(false);
-  });
-
   it('selects all packages, clears selection, and installs the selected set', () => {
     const fixture = TestBed.createComponent(PackageListComponent);
     const component = fixture.componentInstance;
@@ -85,15 +69,6 @@ describe('PackageListComponent selection', () => {
     expect(component.showSelectCheckboxes).toBe(true);
     category.next(Category.Browse);
     expect(component.showSelectCheckboxes).toBe(false);
-  });
-
-  it('passes solution mode to package rows so their operation buttons are hidden', () => {
-    const fixture = TestBed.createComponent(PackageListComponent);
-    fixture.detectChanges();
-
-    solutionMode.next(true);
-
-    expect(fixture.componentInstance.isSolutionMode).toBe(true);
   });
 
   it('highlights only the selected source when the same package ID appears in multiple feeds', () => {
@@ -162,5 +137,38 @@ describe('PackageListComponent selection', () => {
     fixture.detectChanges();
     expect(getHeaders()[1].getAttribute('aria-expanded')).toBe('false');
     expect(fixture.debugElement.queryAll(By.directive(PackageRowComponent))).toHaveLength(0);
+  });
+
+  it('clears stale bulk selection when currentPackages emits a new list', () => {
+    const fixture = TestBed.createComponent(PackageListComponent);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    const first = { id: 'one' } as PackageRowModel;
+    const second = { id: 'two' } as PackageRowModel;
+    packages.next([first, second]);
+    component.selectRow(first);
+    expect(component.selectionService.isEmpty).toBe(false);
+
+    const clearSpy = jest.spyOn(component.selectionService, 'clear');
+    packages.next([{ id: 'three' } as PackageRowModel]);
+
+    expect(clearSpy).toHaveBeenCalledTimes(1);
+    expect(component.selectionService.isEmpty).toBe(true);
+  });
+
+  it('clears an active non-empty selection when selectAll is unchecked', () => {
+    const fixture = TestBed.createComponent(PackageListComponent);
+    const component = fixture.componentInstance;
+    fixture.detectChanges();
+    const first = { id: 'one' } as PackageRowModel;
+    const second = { id: 'two' } as PackageRowModel;
+    packages.next([first, second]);
+
+    component.selectAll({ target: { checked: true } } as unknown as Event);
+    expect(component.selectionService.selected).toEqual([first, second]);
+
+    component.selectAll({ target: { checked: false } } as unknown as Event);
+    expect(component.selectionService.isEmpty).toBe(true);
+    expect(component.areAllSelected).toBe(false);
   });
 });

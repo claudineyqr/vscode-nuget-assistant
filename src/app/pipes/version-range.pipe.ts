@@ -3,11 +3,27 @@ import { Pipe, PipeTransform } from '@angular/core';
 @Pipe({ name: 'versionRange', })
 export class VersionRangePipe implements PipeTransform {
   transform(value: string): string {
-    const leftEnd = value[0];
-    const rightEnd = value.at(-1);
-    const remaining = value.substring(1, value.length - 1);
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return '()';
+    }
 
+    const leftEnd = trimmed[0];
+    const rightEnd = trimmed.at(-1);
+    const hasBrackets = (leftEnd === '[' || leftEnd === '(') && (rightEnd === ']' || rightEnd === ')');
+    if (!hasBrackets) {
+      return `(>=${trimmed})`;
+    }
+
+    const remaining = trimmed.substring(1, trimmed.length - 1);
     const versions = remaining.split(',');
+    if (versions.length === 1) {
+      const exactVersion = versions[0].trim();
+      if (!exactVersion) {
+        return '()';
+      }
+      return leftEnd === '[' && rightEnd === ']' ? `(=${exactVersion})` : `(${exactVersion})`;
+    }
 
     const minVersion = versions[0].trim();
     const maxVersion = versions[1].trim();

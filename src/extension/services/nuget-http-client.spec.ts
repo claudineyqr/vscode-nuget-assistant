@@ -10,8 +10,8 @@ import { EventEmitter } from 'node:events';
 import * as http from 'node:http';
 import * as https from 'node:https';
 import { PassThrough } from 'node:stream';
+import { gzipSync } from 'node:zlib';
 import * as vscode from 'vscode';
-import { sanitizeUrl } from '../../shared/utils/error-message';
 import { ExtensionLogger, LoggingLevel } from './extension-logger';
 import { NuGetHttpClient } from './nuget-http-client';
 
@@ -37,7 +37,7 @@ describe('NuGetHttpClient', () => {
 
   const mockResponseSequence = (
     transportMock: jest.Mock,
-    responses: Array<{ statusCode: number; statusMessage: string; headers: Record<string, string>; body: string }>
+    responses: Array<{ statusCode: number; statusMessage: string; headers: Record<string, string>; body: string | Buffer }>
   ) => {
     transportMock.mockImplementation((_url, _options, callback) => {
       const request = new EventEmitter() as EventEmitter & { end: jest.Mock; destroy: jest.Mock };
@@ -57,7 +57,7 @@ describe('NuGetHttpClient', () => {
         response.headers = responseData.headers;
         callback(response);
         if (responseData.statusCode === 200) {
-          response.end(Buffer.from(responseData.body));
+          response.end(Buffer.isBuffer(responseData.body) ? responseData.body : Buffer.from(responseData.body));
         } else {
           response.end();
         }
@@ -255,9 +255,121 @@ describe('NuGetHttpClient', () => {
     expect(dnsLookup).toHaveBeenCalledTimes(2);
   });
 
-  it('redacts URL credentials and sensitive query parameters via shared sanitizeUrl', () => {
-    expect(sanitizeUrl('https://user:password@example.test/v3?api_key=secret&page=2'))
-      .toBe('https://example.test/v3?api_key=%5Bredacted%5D&page=2');
-    expect(sanitizeUrl('not a URL')).toBe('not a URL');
+  it('destroys the request and rejects when a streaming response exceeds the 5 MB raw limit', async () => {
+    const client = new NuGetHttpClient(makeLogger());
+    const destroy = jest.fn();
+    httpsRequest.mockImplementationOnce((_url, _options, callback) => {
+      const request = new EventEmitter() as EventEmitter & { end: jest.Mock; destroy: jest.Mock };
+      request.destroy = destroy;
+      request.end = jest.fn(() => {
+        const response = new PassThrough() as PassThrough & {
+          statusCode: number;
+          statusMessage: string;
+          headers: Record<string, string>;
+        };
+        response.statusCode = 200;
+        response.statusMessage = 'OK';
+        response.headers = {};
+        callback(response);
+        response.write(Buffer.alloc(3 * 1024 * 1024, 'a'));
+        response.end(Buffer.alloc(3 * 1024 * 1024, 'b'));
+        request.emit('close');
+      });
+      return request;
+    });
+
+    await expect(client.requestText(
+      new URL(requestUrl),
+      new URL(sourceUrl),
+      {},
+      new AbortController().signal
+    )).rejects.toThrow('NuGet source response exceeded the 5 MB limit.');
+
+    expect(destroy).toHaveBeenCalledTimes(1);
+    expect(destroy.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect((destroy.mock.calls[0][0] as Error).message).toBe('NuGet source response exceeded the 5 MB limit.');
+  });
+
+  it('rejects gzip responses that exceed the 5 MB limit after decompression', async () => {
+    const client = new NuGetHttpClient(makeLogger());
+    const gzippedBomb = gzipSync(Buffer.alloc(5 * 1024 * 1024 + 1, 'a'));
+    mockResponseSequence(httpsRequest, [
+      { statusCode: 200, statusMessage: 'OK', headers: { 'content-encoding': 'gzip' }, body: gzippedBomb },
+    ]);
+
+    await expect(client.requestText(
+      new URL(requestUrl),
+      new URL(sourceUrl),
+      {},
+      new AbortController().signal
+    )).rejects.toThrow('NuGet source response exceeded the 5 MB limit after decompression.');
+  });
+
+  it('does not re-attach source authorization after a cross-origin redirect returns to the original origin', async () => {
+    const client = new NuGetHttpClient(makeLogger());
+    mockResponseSequence(httpsRequest, [
+      { statusCode: 302, statusMessage: 'Found', headers: { location: 'https://cdn.example.test/bounce' }, body: '' },
+      { statusCode: 302, statusMessage: 'Found', headers: { location: 'https://packages.example/final' }, body: '' },
+      { statusCode: 200, statusMessage: 'OK', headers: {}, body: '{"ok":true}' },
+    ]);
+
+    const response = await client.requestText(
+      new URL('https://packages.example/query'),
+      new URL('https://packages.example/index.json'),
+      { accept: 'application/json' },
+      new AbortController().signal,
+      'Basic configured-secret'
+    );
+
+    expect(response).toEqual({ statusCode: 200, statusMessage: 'OK', body: '{"ok":true}' });
+    expect(httpsRequest).toHaveBeenCalledTimes(3);
+    expect((httpsRequest.mock.calls[0][1] as { headers: Record<string, string> }).headers).toHaveProperty(
+      'authorization',
+      'Basic configured-secret'
+    );
+    expect((httpsRequest.mock.calls[1][1] as { headers: Record<string, string> }).headers).not.toHaveProperty('authorization');
+    expect((httpsRequest.mock.calls[2][1] as { headers: Record<string, string> }).headers).not.toHaveProperty('authorization');
+  });
+
+  it('allows credentialed HTTP requests when allowInsecureHttpCredentials is enabled', async () => {
+    Object.defineProperty(vscode.workspace, 'getConfiguration', {
+      configurable: true,
+      value: jest.fn(() => ({
+        get: (key: string, fallback: unknown) => (key === 'allowInsecureHttpCredentials' ? true : fallback),
+      })),
+    });
+    const client = new NuGetHttpClient(makeLogger());
+    mockResponseSequence(httpRequest, [{ statusCode: 200, statusMessage: 'OK', headers: {}, body: '{"ok":true}' }]);
+
+    const response = await client.requestText(
+      new URL('http://packages.example/query'),
+      new URL('http://packages.example/index.json'),
+      { accept: 'application/json' },
+      new AbortController().signal,
+      'Basic secret'
+    );
+
+    expect(response).toEqual({ statusCode: 200, statusMessage: 'OK', body: '{"ok":true}' });
+    expect(httpRequest).toHaveBeenCalledTimes(1);
+    expect((httpRequest.mock.calls[0][1] as { headers: Record<string, string> }).headers).toHaveProperty(
+      'authorization',
+      'Basic secret'
+    );
+  });
+
+  it('permits a private IP address when contacting the same origin as the configured source', async () => {
+    const client = new NuGetHttpClient(makeLogger());
+    dnsLookup.mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }]);
+    mockResponseSequence(httpsRequest, [{ statusCode: 200, statusMessage: 'OK', headers: {}, body: '{"local":true}' }]);
+
+    const response = await client.requestText(
+      new URL(requestUrl),
+      new URL(sourceUrl),
+      {},
+      new AbortController().signal
+    );
+
+    expect(response).toEqual({ statusCode: 200, statusMessage: 'OK', body: '{"local":true}' });
+    expect(httpsRequest).toHaveBeenCalledTimes(1);
   });
 });

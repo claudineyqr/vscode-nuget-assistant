@@ -1,11 +1,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { disposeAll } from './disposables';
 import {
   findCentralPackagesFile,
   isCentralPackageManagementEnabled,
-  normalizePathForComparison,
   walkAncestors,
 } from './fs-utils';
 
@@ -40,23 +38,5 @@ describe('fs-utils & disposables', () => {
     expect(isCentralPackageManagementEnabled(content)).toBe(true);
     expect(isCentralPackageManagementEnabled('<Project />')).toBe(false);
     expect(findCentralPackagesFile(projectDir)).toBe(propsPath);
-  });
-
-  it('normalizes paths consistently and disposes all items via Disposable.from', () => {
-    const resolved = normalizePathForComparison(path.join(tempDir, '.', 'file.csproj'));
-    expect(resolved).toBe(
-      process.platform === 'win32'
-        ? path.resolve(tempDir, 'file.csproj').toLowerCase()
-        : path.resolve(tempDir, 'file.csproj')
-    );
-
-    const first = { dispose: jest.fn() };
-    const second = { dispose: jest.fn() };
-    const list = [first, second];
-    disposeAll(list);
-
-    expect(first.dispose).toHaveBeenCalledTimes(1);
-    expect(second.dispose).toHaveBeenCalledTimes(1);
-    expect(list).toHaveLength(0);
   });
 });

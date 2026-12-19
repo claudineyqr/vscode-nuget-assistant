@@ -126,7 +126,7 @@ export class PackageManagerService {
     this._selectedProjectPaths.next([project.fsPath]);
 
     const currentPackages = this._currentPackages.value;
-    if (currentPackages && (project.packages.length > 0 || (project.transitivePackages?.length ?? 0) > 0)) {
+    if (currentPackages) {
       this.refreshInstalledInformationForCurrentPackages(currentPackages);
     }
   }
